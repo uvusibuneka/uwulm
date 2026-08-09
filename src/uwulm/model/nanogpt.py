@@ -1,0 +1,49 @@
+import numpy as np
+from .training import (
+    Module,
+    TransformerBlock,
+    Linear,
+    Dropout,
+    TokenEmbedding,
+    PositionalEmbedding,
+    LayerNorm
+)
+
+class NanoGPT(Module):
+    def __init__(self, d_model, context_length, vocab_size, transformer_blocks: int = 8, dropout: float = 0.05):
+        super().__init__()
+        self.context_length = context_length
+        self.token_emb = TokenEmbedding(
+            d_model=d_model,
+            vocab_size=vocab_size
+        )
+        self.pos_emb = PositionalEmbedding(
+            d_model=d_model,
+            context_length=context_length
+        )
+        layers = []
+        layers.append(Dropout(dropout))
+        for _ in range(transformer_blocks):
+            layers.append(TransformerBlock(
+                d_model=d_model
+            ))
+        layers.append(LayerNorm(d_model=d_model))
+        layers.append(Linear(
+            in_features=d_model,
+            out_features=vocab_size
+        ))
+        self.layers = layers
+
+    def forward(self, input_ids):
+        _, seq_length = input_ids.shape
+        if seq_length > self.context_length:
+            raise ValueError(
+                "Sequence context is too long"
+            )
+        positions = np.arange(seq_length)
+        tokens_emb = self.token_emb(input_ids)
+        pos_emb = self.pos_emb(positions)
+        x = tokens_emb + pos_emb
+        for l in self.layers:
+            x = l(x)
+        return x
