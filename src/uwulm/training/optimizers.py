@@ -2,6 +2,18 @@ from abc import ABC, abstractmethod
 import numpy as np
 
 
+class Optimizer(ABC):
+    def __init__(self, params):
+        self.params = list(params)
+
+    @abstractmethod
+    def step(self) -> None:
+        pass
+
+    def zero_grad(self) -> None:
+        for p in self.params:
+            p.grad.fill(0)
+
 class SGD(Optimizer):
     def __init__(self, lr: float, params, weight_decay: float = 0.0):
         super().__init__(params)

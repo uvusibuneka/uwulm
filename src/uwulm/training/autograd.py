@@ -37,8 +37,22 @@ class Tensor:
         result = Tensor(self.data + other.data)
         result._prev = (self, other)
         def _backward():
-            self.grad += result.grad
-            other.grad += result.grad
+            self_grad = result.grad
+            while self_grad.ndim > self.data.ndim:
+                self_grad = self_grad.sum(axis=0)
+            for axis, size in enumerate(self.data.shape):
+                if size == 1:
+                    self_grad = self_grad.sum(axis=axis, keepdims=True)
+
+            other_grad = result.grad
+            while other_grad.ndim > other.data.ndim:
+                other_grad = other_grad.sum(axis=0)
+            for axis, size in enumerate(other.data.shape):
+                if size == 1:
+                    other_grad = other_grad.sum(axis=axis, keepdims=True)
+
+            self.grad += self_grad
+            other.grad += other_grad
         result._op = _backward
         return result
 
@@ -46,8 +60,22 @@ class Tensor:
         result = Tensor(self.data * other.data)
         result._prev = (self, other)
         def _backward():
-            self.grad += result.grad * other.data
-            other.grad += result.grad * self.data
+            self_grad = result.grad * other.data
+            while self_grad.ndim > self.data.ndim:
+                self_grad = self_grad.sum(axis=0)
+            for axis, size in enumerate(self.data.shape):
+                if size == 1:
+                    self_grad = self_grad.sum(axis=axis, keepdims=True)
+
+            other_grad = result.grad * self.data
+            while other_grad.ndim > other.data.ndim:
+                other_grad = other_grad.sum(axis=0)
+            for axis, size in enumerate(other.data.shape):
+                if size == 1:
+                    other_grad = other_grad.sum(axis=axis, keepdims=True)
+
+            self.grad += self_grad
+            other.grad += other_grad
         result._op = _backward
         return result
 
@@ -109,8 +137,23 @@ class Tensor:
         result = Tensor(self.data @ other.data)
         result._prev = (self, other,)
         def _backward():
-            self.grad += result.grad @ other.data.T
-            other.grad += self.data.T @ result.grad
+            self_grad = result.grad @ np.swapaxes(other.data, -1, -2)
+            other_grad = np.swapaxes(self.data, -1, -2) @ result.grad
+
+            while self_grad.ndim > self.data.ndim:
+                self_grad = self_grad.sum(axis=0)
+            for axis, size in enumerate(self.data.shape[:-2]):
+                if size == 1:
+                    self_grad = self_grad.sum(axis=axis, keepdims=True)
+
+            while other_grad.ndim > other.data.ndim:
+                other_grad = other_grad.sum(axis=0)
+            for axis, size in enumerate(other.data.shape[:-2]):
+                if size == 1:
+                    other_grad = other_grad.sum(axis=axis, keepdims=True)
+
+            self.grad += self_grad
+            other.grad += other_grad
         result._op = _backward
         return result
 
@@ -144,5 +187,4 @@ class Tensor:
 class CrossEntropyLoss:
     def forward(self, logits: Tensor, target: int) -> Tensor:
         return -logits[target] + logits.exp().sum().log()
-
-
+    

@@ -2,11 +2,11 @@ import numpy as np
 import pytest
 import torch
 
+from uwulm.training.autograd import Tensor
 from uwulm.training.optimizers import (
     AdaGrad,
     Adam,
     AdamW,
-    Parameter,
     RMSProp,
     SGD,
 )
@@ -20,7 +20,7 @@ GRADIENTS = [
 
 
 def run_comparison(
-    custom_parameter: Parameter,
+    custom_parameter: Tensor,
     custom_optimizer,
     torch_parameter: torch.nn.Parameter,
     torch_optimizer: torch.optim.Optimizer,
@@ -48,13 +48,13 @@ def run_comparison(
         )
 
 
-def make_parameters() -> tuple[Parameter, torch.nn.Parameter]:
+def make_parameters() -> tuple[Tensor, torch.nn.Parameter]:
     initial_value = np.array(
         [1.0, -2.0, 3.0],
         dtype=np.float64,
     )
 
-    custom_parameter = Parameter(initial_value.copy())
+    custom_parameter = Tensor(initial_value.copy())
 
     torch_parameter = torch.nn.Parameter(
         torch.tensor(
@@ -208,7 +208,7 @@ def test_adamw_matches_pytorch() -> None:
     ["sgd", "adagrad", "rmsprop", "adam", "adamw"],
 )
 def test_zero_grad(optimizer_name: str) -> None:
-    parameter = Parameter(
+    parameter = Tensor(
         np.array([1.0, 2.0], dtype=np.float64)
     )
     parameter.grad[...] = [3.0, 4.0]
@@ -249,3 +249,4 @@ def test_zero_grad(optimizer_name: str) -> None:
         parameter.grad,
         np.zeros_like(parameter.grad),
     )
+    
