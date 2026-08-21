@@ -1,6 +1,6 @@
 import numpy as np
-from .training import (
-    Module,
+from uwulm.training.layers import Module
+from uwulm.training.components import (
     TransformerBlock,
     Linear,
     Dropout,

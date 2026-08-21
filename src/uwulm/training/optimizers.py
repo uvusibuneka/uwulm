@@ -1,25 +1,6 @@
 from abc import ABC, abstractmethod
 import numpy as np
 
-class Parameter:
-    def __init__(self, data: np.ndarray):
-        self.data = data
-        self.grad = np.zeros_like(data, dtype=float)
-
-    def zero_grad(self):
-        self.grad.fill(0)
-
-class Optimizer(ABC):
-    def __init__(self, params):
-        self.params = list(params)
-
-    @abstractmethod
-    def step(self) -> None:
-        pass
-
-    def zero_grad(self) -> None:
-        for p in self.params:
-            p.grad.fill(0)
 
 class SGD(Optimizer):
     def __init__(self, lr: float, params, weight_decay: float = 0.0):

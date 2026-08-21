@@ -2,7 +2,7 @@ import hydra
 from omegaconf import DictConfig, OmegaConf
 from .optimizers import AdamW
 from .losses import CrossEntropyLoss
-from src.uwulm.model.nanogpt import NanoGPT
+from uwulm.model.nanogpt import NanoGPT
 
 @hydra.main(
     version_base=None,
@@ -10,37 +10,35 @@ from src.uwulm.model.nanogpt import NanoGPT
     config_name="config",
 )
 def main(cfg: DictConfig) -> None:
-    print("=== UWULM ===")
+    print("=== UWULM TRAINER ===")
     print(OmegaConf.to_yaml(cfg, resolve=True))
 
-    print(f"d_model: {cfg.model.d_model}")
-    print(f"n_layers: {cfg.model.n_layers}")
-    print(f"max_steps: {cfg.training.max_steps}")
-
-
-    model = NanoGPT()
+    model = NanoGPT(
+        context_length=8,
+        vocab_size=8
+    )
+    epochs = 0
+    loss = 0.0
     optimizer = AdamW(
-        params=model.extract_params,
-        lr=0.1,
-        weight_decay=0.01,
+        params=model.parameters(),
+        lr=0.01,
+        weight_decay=0.001,
         eps=1e-4
     )
+    # loss = CrossEntropyLoss(
 
-    loss_fn = CrossEntropyLoss()
-    epochs = 100
-    for _ in range(epochs):
-        model.train()
+    # )
 
-        epoch_loss = 0.0
-        batch_num = 0
+    # dataloader = DataLoader(
 
-        logits = model(b)
-        loss = LossValue(loss_fn, )
+    # )
+    for epoch in range(epochs):
+        # for
 
-        loss.backward()
         optimizer.step()
-
-
+        print("Epoch ", epoch)
+        print("Loss ", loss)
 
 if __name__ == "__main__":
     main()
+    
