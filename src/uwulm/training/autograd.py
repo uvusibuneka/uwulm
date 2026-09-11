@@ -175,6 +175,36 @@ class Tensor:
         result._op = _backward
         return result
 
+    def max(self, axis=None, keepdims=False):
+        result = Tensor(
+            np.max(
+                self.data,
+                axis=axis,
+                keepdims=keepdims
+            )
+        )
+        result._prev = (self,)
+
+        def _backward():
+            grad = result.grad
+            max_values = result.data
+
+            if axis is not None and not keepdims:
+                grad = np.expand_dims(grad, axis=axis)
+                max_values = np.expand_dims(max_values, axis=axis)
+
+            mask = self.data == max_values
+            count = mask.sum(axis=axis, keepdims=True)
+
+            self.grad += (
+                mask
+                * np.broadcast_to(grad, self.data.shape)
+                / count
+            )
+
+        result._op = _backward
+        return result
+
     def __getitem__(self, idx):
         result = Tensor(self.data[idx])
         result._prev = (self,)
@@ -185,6 +215,36 @@ class Tensor:
 
 
 class CrossEntropyLoss:
-    def forward(self, logits: Tensor, target: int) -> Tensor:
-        return -logits[target] + logits.exp().sum().log()
-    
+    def __init__():
+        result = None
+
+    def forward(
+        self,
+        logits: Tensor,
+        target: np.ndarray
+    ) -> Tensor:
+        rows = np.arange(logits.data.shape[0])
+
+        max_logits = logits.max(
+            axis=1,
+            keepdims=True
+        )
+
+        shifted = logits - max_logits
+
+        correct_logits = shifted[
+            (rows, target)
+        ]
+
+        log_sum_exp = (
+            shifted
+            .exp()
+            .sum(axis=1)
+            .log()
+        )
+
+        self.result = (-correct_logits + log_sum_exp).mean()
+        return self.result
+
+    def backward(self):
+        self.result.backward()

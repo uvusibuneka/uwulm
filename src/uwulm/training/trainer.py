@@ -1,8 +1,12 @@
 import hydra
 from omegaconf import DictConfig, OmegaConf
-from .optimizers import AdamW
-from .losses import CrossEntropyLoss
-from uwulm.model.nanogpt import NanoGPT
+
+from .optimizers import SGD
+from .autograd import CrossEntropyLoss
+
+from ..model.lab1 import Mushrooms
+from ..data.dataset import MushroomLoader, MushroomsDataset
+from ..data.onehot_encoding import OneHotEncoding
 
 @hydra.main(
     version_base=None,
@@ -13,31 +17,57 @@ def main(cfg: DictConfig) -> None:
     print("=== UWULM TRAINER ===")
     print(OmegaConf.to_yaml(cfg, resolve=True))
 
-    model = NanoGPT(
-        context_length=8,
-        vocab_size=8
-    )
-    epochs = 0
-    loss = 0.0
-    optimizer = AdamW(
-        params=model.parameters(),
-        lr=0.01,
-        weight_decay=0.001,
-        eps=1e-4
-    )
-    # loss = CrossEntropyLoss(
+    batch_size = 32
+    epochs = 200
 
+    dataset = MushroomsDataset()
+
+    dataloader = MushroomLoader(
+        dataset=dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=False,
+    )
+
+    dataset = OneHotEncoding()(dataset, features=dataset.columns)
+
+    model = Mushrooms(d_model=32, in_features=len(dataset))
+
+    # optimizer = AdamW(
+    #     params=model.parameters(),
+    #     lr=0.01,
+    #     weight_decay=0.001,
+    #     eps=1e-4,
     # )
 
-    # dataloader = DataLoader(
-
+    # optimizer = SGD(
+    #     params=model.paramaters(),
+    #     lr=0.001
     # )
-    for epoch in range(epochs):
-        # for
+    # loss_fn = CrossEntropyLoss()
 
-        optimizer.step()
-        print("Epoch ", epoch)
-        print("Loss ", loss)
+    # for epoch in range(epochs):
+    #     epoch_loss = 0.0
+
+    #     for x, targets in dataloader:
+    #         optimizer.zero_grad()
+
+    #         logits = model.forward(x)
+
+    #         loss = loss_fn.forward(
+    #             logits=logits,
+    #             target=targets,
+    #         )
+
+    #         loss.backward()
+
+    #         optimizer.step()
+
+    #         epoch_loss += float(loss.data)
+
+    #     print("Epoch", epoch)
+    #     print("Loss", epoch_loss / len(dataloader))
+
 
 if __name__ == "__main__":
     main()

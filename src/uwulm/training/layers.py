@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 import numpy as np
+import pandas as pd
 
 class Parameter:
     def __init__(self, data: np.ndarray):
@@ -27,11 +28,7 @@ class Module(ABC):
         self.training = False
 
     @abstractmethod
-    def forward(self):
-        raise NotImplementedError
-
-    @abstractmethod
-    def backward(self, gradient_out):
+    def forward(self, x):
         raise NotImplementedError
 
     def train(self):
@@ -61,4 +58,3 @@ class Module(ABC):
 
     def __call__(self, *args, **kwargs):
         return self.forward(*args, **kwargs)
-    
