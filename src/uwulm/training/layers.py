@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 import numpy as np
 import pandas as pd
+from .autograd import Tensor
 
 class Parameter:
     def __init__(self, data: np.ndarray):
@@ -43,17 +44,22 @@ class Module(ABC):
 
     def parameters(self):
         params = []
+
         for param in self.__dict__.values():
-            if isinstance(param, Parameter):
+            if isinstance(param, Tensor):
                 params.append(param)
+
             if isinstance(param, Module):
                 params.extend(param.parameters())
-            if isinstance(param,(list, tuple)):
+
+            if isinstance(param, (list, tuple)):
                 for p in param:
-                    if isinstance(p, Parameter):
+                    if isinstance(p, Tensor):
                         params.append(p)
+
                     if isinstance(p, Module):
                         params.extend(p.parameters())
+
         return params
 
     def __call__(self, *args, **kwargs):

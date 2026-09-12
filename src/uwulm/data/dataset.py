@@ -1,5 +1,7 @@
 import json
 import numpy as np
+import pandas as pd
+
 from abc import abstractmethod
 
 class Dataset:
@@ -20,34 +22,9 @@ class Dataset:
         raise NotImplementedError
 
 class MushroomsDataset(Dataset):
-    def __init__(self, path: str = "./data/raw/agaricus-lepiota.data"):
-        import pandas as pd
-        self.columns = [
-                    "class",
-                    "cap-shape",
-                    "cap-surface",
-                    "cap-color",
-                    "bruises",
-                    "odor",
-                    "gill-attachment",
-                    "gill-spacing",
-                    "gill-size",
-                    "gill-color",
-                    "stalk-shape",
-                    "stalk-root",
-                    "stalk-surface-above-ring",
-                    "stalk-surface-below-ring",
-                    "stalk-color-above-ring",
-                    "stalk-color-below-ring",
-                    "veil-type",
-                    "veil-color",
-                    "ring-number",
-                    "ring-type",
-                    "spore-print-color",
-                    "population",
-                    "habitat",
-                ]
-        self.data = pd.read_csv(path, header=None, names=self.columns)
+    def __init__(self, data: pd.DataFrame, target: pd.DataFrame):
+       self.data = data
+       self.target = target
 
     def __len__(self):
         return len(self.data)
@@ -55,8 +32,8 @@ class MushroomsDataset(Dataset):
     def __getitem__(self, key):
         if isinstance(key, str):
             return self.data[key]
-        elif isinstance(key, int):
-            return self.data.iloc[key]
+        elif isinstance(key, (int, slice, np.ndarray)):
+            return self.data.iloc[key], self.target.iloc[key]
         raise NotImplementedError
 
 class MushroomLoader:
@@ -67,11 +44,11 @@ class MushroomLoader:
         self.drop_last = drop_last
 
     def __iter__(self):
-        ids = np.array(self.dataset.data.index)
+        ids = np.arange(len(self.dataset.data))
         if self.shuffle:
             np.random.shuffle(ids)
         
-        batches_indexes = [[i * self.batch_size, self.batch_size * (i + 1)] for i in range(len(self.dataset)) // self.batch_size]
+        batches_indexes = [[i * self.batch_size, self.batch_size * (i + 1)] for i in range(len(self.dataset) // self.batch_size)]
         last = len(self.dataset) - len(self.dataset) % self.batch_size
         if not self.drop_last and last != len(self.dataset):
             batches_indexes.append([last, len(self.dataset)])

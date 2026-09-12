@@ -11,4 +11,5 @@ class OneHotEncoding(Transform):
             cats = cats[:-1]
             for c in cats:
                 dataset.data[f"{f}_{c}"] = dataset.data[f] == c
+            dataset.data.drop(f, axis=1, inplace=True)
         return dataset

@@ -1,0 +1,6 @@
+model:
+  d_model: 256
+  n_layers: 4
+  n_heads: 4
+training:
+  max_steps: 100

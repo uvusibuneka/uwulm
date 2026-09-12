@@ -215,8 +215,8 @@ class Tensor:
 
 
 class CrossEntropyLoss:
-    def __init__():
-        result = None
+    def __init__(self):
+        self.result = None
 
     def forward(
         self,

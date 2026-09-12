@@ -9,7 +9,8 @@ dependencies = [
     "numpy",
     "torch",
     "tqdm",
-    "pandas"
+    "pandas",
+    "scikit-learn"
 ]
 
 [tool.poetry]
