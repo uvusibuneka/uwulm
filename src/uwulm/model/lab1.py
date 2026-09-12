@@ -18,13 +18,13 @@ class Mushrooms(Module):
             Sigmoid(
                 in_features=d_model
             ),
-            Linear(
-                in_features=d_model,
-                out_features=d_model
-            ),
-            Sigmoid(
-                in_features=d_model
-            ),
+            # Linear(
+            #     in_features=d_model,
+            #     out_features=d_model
+            # ),
+            # Sigmoid(
+            #     in_features=d_model
+            # ),
             Linear(
                 in_features=d_model,
                 out_features=2

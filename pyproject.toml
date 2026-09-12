@@ -10,7 +10,8 @@ dependencies = [
     "torch",
     "tqdm",
     "pandas",
-    "scikit-learn"
+    "scikit-learn",
+    "matplotlib (>=3.11.2,<4.0.0)"
 ]
 
 [tool.poetry]
