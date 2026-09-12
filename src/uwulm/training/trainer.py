@@ -8,8 +8,29 @@ from ..model.lab1 import Mushrooms
 from ..data.dataset import MushroomLoader, MushroomsDataset
 from ..data.onehot_encoding import OneHotEncoding
 from .autograd import Tensor
+from .metrics import Accuracy, Precision, Recall, F1Score
 from sklearn.model_selection import train_test_split
 import pandas as pd
+
+
+def evaluate(model, dataloader):
+    metrics = [
+        Accuracy(),
+        Precision(),
+        Recall(),
+        F1Score(),
+    ]
+
+    for x, targets in dataloader:
+        logits = model.forward(Tensor(data=x))
+
+        for metric in metrics:
+            metric.update(logits, targets)
+
+    return {
+        metric.__class__.__name__: metric.compute()
+        for metric in metrics
+    }
 
 
 
@@ -53,14 +74,28 @@ def main(cfg: DictConfig) -> None:
     })
     X_train, X_test, y_train, y_test = train_test_split(data.drop("class", axis=1), data["class"], random_state=42, test_size=0.1)
     dataset = MushroomsDataset(data=X_train, target=y_train)
+    test_dataset = MushroomsDataset(data=X_test, target=y_test)
     batch_size = 32
     epochs = 50
     columns.remove("class")
     dataset = OneHotEncoding()(dataset, features=columns)
+    test_dataset = OneHotEncoding()(test_dataset, features=columns)
+
+    test_dataset.data = test_dataset.data.reindex(
+        columns=dataset.data.columns,
+        fill_value=False,
+    )
+
     dataloader = MushroomLoader(
         dataset=dataset,
         batch_size=batch_size,
         shuffle=True,
+        drop_last=False,
+    )
+    test_dataloader = MushroomLoader(
+        dataset=test_dataset,
+        batch_size=batch_size,
+        shuffle=False,
         drop_last=False,
     )
     
@@ -100,7 +135,15 @@ def main(cfg: DictConfig) -> None:
         print("Epoch", epoch)
         print("Loss", epoch_loss * batch_size / len(dataset))
 
-    logits = model.forward(Tensor(data=X_test))
+    test_metrics = evaluate(
+        model=model,
+        dataloader=test_dataloader,
+    )
+
+    print("=== TEST ===")
+
+    for name, value in test_metrics.items():
+        print(f"{name}: {value:.4f}")
 
 if __name__ == "__main__":
     main()
