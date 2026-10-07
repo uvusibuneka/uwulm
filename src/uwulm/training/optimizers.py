@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 import numpy as np
+from uwulm.training.backend import get_array_module
 
 
 class Optimizer(ABC):
@@ -32,11 +33,14 @@ class SGD(Optimizer):
 class AdaGrad(SGD):
     def __init__(self, lr: float, params, eps: float = 1e-9, weight_decay: float = 0.0):
         super().__init__(lr, params, weight_decay)
+        np = get_array_module()
         self.eps = eps
+        self.weight_decay = weight_decay
         self.G = [np.zeros_like(p.data) for p in self.params]
         
 
     def step(self):
+        np = get_array_module()
         for i, p in enumerate(self.params):
             if p.grad is None:
                 continue
@@ -45,12 +49,13 @@ class AdaGrad(SGD):
             p.data -= self.lr * reg_grad / (np.sqrt(self.G[i]) + self.eps)
 
 class RMSProp(AdaGrad):
-    def __init__(self, lr, params, weight_decay, eps, beta_g=0.9):
+    def __init__(self, lr, params, weight_decay=0.0, eps=1e-9, beta_g=0.9):
         super().__init__(lr, params, eps, weight_decay)
         self.beta_g = beta_g
         self.t = 0
 
     def step(self):
+        np = get_array_module()
         self.t += 1
         for i, p in enumerate(self.params):
             if p.grad is None:
@@ -60,14 +65,16 @@ class RMSProp(AdaGrad):
             p.data -= self.lr * reg_grad / (np.sqrt(self.G[i]) + self.eps)
         
 class Adam(AdaGrad):
-    def __init__(self, lr, params, weight_decay, eps, beta_g=0.999, beta_m=0.9):
+    def __init__(self, lr, params, weight_decay=0.0, eps=1e-9, beta_g=0.999, beta_m=0.9):
         super().__init__(lr, params, eps, weight_decay)
+        np = get_array_module()
         self.beta_g = beta_g
         self.beta_m = beta_m
         self.t = 0
         self.M = [np.zeros_like(p.data) for p in self.params]
 
     def step(self):
+        np = get_array_module()
         self.t += 1
         for i, p in enumerate(self.params):
             if p.grad is None:
@@ -81,14 +88,16 @@ class Adam(AdaGrad):
 
 
 class AdamW(AdaGrad):
-    def __init__(self, lr, params, weight_decay, eps, beta_g=0.999, beta_m=0.9):
+    def __init__(self, lr, params, weight_decay=0.01, eps=1e-9, beta_g=0.999, beta_m=0.9):
         super().__init__(lr, params, eps, weight_decay)
+        np = get_array_module()
         self.beta_g = beta_g
         self.beta_m = beta_m
         self.t = 0
         self.M = [np.zeros_like(p.data) for p in self.params]
 
     def step(self):
+        np = get_array_module()
         self.t += 1
         for i, p in enumerate(self.params):
             if p.grad is None:

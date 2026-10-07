@@ -34,9 +34,13 @@ class Module(ABC):
 
     def train(self):
         self.training = True
+        for child in self._children():
+            child.train()
 
     def eval(self):
         self.training = False
+        for child in self._children():
+            child.eval()
 
     def zero_grad(self):
         for p in self.parameters():
@@ -61,6 +65,15 @@ class Module(ABC):
                         params.extend(p.parameters())
 
         return params
+
+    def _children(self):
+        children = []
+        for param in self.__dict__.values():
+            if isinstance(param, Module):
+                children.append(param)
+            if isinstance(param, (list, tuple)):
+                children.extend(p for p in param if isinstance(p, Module))
+        return children
 
     def __call__(self, *args, **kwargs):
         return self.forward(*args, **kwargs)

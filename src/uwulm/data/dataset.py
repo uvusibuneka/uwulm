@@ -21,7 +21,7 @@ class Dataset:
     def remove_column(self, name: str):
         raise NotImplementedError
 
-class MushroomsDataset(Dataset):
+class TabularDataset(Dataset):
     def __init__(self, data: pd.DataFrame, target: pd.DataFrame):
        self.data = data
        self.target = target
@@ -36,7 +36,7 @@ class MushroomsDataset(Dataset):
             return self.data.iloc[key], self.target.iloc[key]
         raise NotImplementedError
 
-class MushroomLoader:
+class DataLoader:
     def __init__(self, dataset: Dataset, batch_size: int, shuffle: bool=False, drop_last: bool = False):
         self.dataset = dataset
         self.batch_size = batch_size
@@ -55,7 +55,11 @@ class MushroomLoader:
 
         for ind in batches_indexes:
             yield self.dataset[ids[ind[0]:ind[1]]]
-        
+
+
+MushroomsDataset = TabularDataset
+MushroomLoader = DataLoader
+
 
 class TextDataset:
     def __init__(
@@ -119,5 +123,4 @@ class WaifuDataset(TextDataset):
             text=text,
             context_length=context_length,
         )
-
 
