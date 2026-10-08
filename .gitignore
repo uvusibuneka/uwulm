@@ -14,6 +14,7 @@ __pycache__/
 !uv.lock
 !**/package.json
 outputs/**/*.html
+!outputs/**/tsne_3d.html
 plots/*.json
 plots/*.npz
 plots/*.csv
