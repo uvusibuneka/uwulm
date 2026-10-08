@@ -1,5 +1,5 @@
 [project]
-name = "uwulm"
+name = "nn-from-scratch"
 version = "0.1.0"
 description = "Educational small LLM implementation"
 requires-python = ">=3.12,<3.13"
@@ -11,25 +11,41 @@ dependencies = [
     "tqdm",
     "pandas",
     "scikit-learn",
-    "matplotlib (>=3.11.2,<4.0.0)"
+    "matplotlib (>=3.11.2,<4.0.0)",
+    "plotly (>=7.1.0,<8.0.0)"
 ]
 
-[tool.poetry]
-packages = [
-    { include = "uwulm", from = "src" }
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.12",
+    "mypy>=1.0",
 ]
-
-[tool.poetry.group.dev.dependencies]
-pytest = "^8.0"
-ruff = "^0.12"
-mypy = "^1.0"
 
 [tool.ruff]
 line-length = 100
 
+[tool.hatch.build.targets.wheel]
+packages = ["src/nn_from_scratch"]
+
 [project.scripts]
-train = "uwulm.training.trainer:main"
+lab_1 = "nn_from_scratch.lab1.train:main"
+lab_2 = "nn_from_scratch.lab2.train:main"
+lab_3 = "nn_from_scratch.lab3.visualize:main"
+lab_3_cv = "nn_from_scratch.lab3.cv:main"
+lab_3_recurrent = "nn_from_scratch.lab3.train:main"
+lab_5 = "nn_from_scratch.lab5.train:main"
+lab_5_analyze = "nn_from_scratch.lab5.analyze:main"
+lab_5_ensemble = "nn_from_scratch.lab5.ensemble:main"
+lab_5_hpo = "nn_from_scratch.lab5.hpo:main"
+lab_5_landscape = "nn_from_scratch.lab5.landscape:main"
+lab_1_dataset = "nn_from_scratch.lab1.train:main"
+lab_2_dataset = "nn_from_scratch.lab2.train:main"
+lab_3_dataset = "nn_from_scratch.lab3.visualize:main"
+lab_5_dataset = "nn_from_scratch.lab5.train:main"
+train = "nn_from_scratch.lab2.train:main"
+train-transformer = "nn_from_scratch.lab5.train:main"
 
 [build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,7 +1,8 @@
 import numpy as np
 import torch
 
-from uwulm.training.autograd import Tensor, CrossEntropyLoss
+from nn_from_scratch.core.autograd import CrossEntropyLoss, Tensor
+
 
 def assert_close(actual, expected, atol=1e-8):
     np.testing.assert_allclose(

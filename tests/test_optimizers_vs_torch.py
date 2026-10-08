@@ -2,15 +2,14 @@ import numpy as np
 import pytest
 import torch
 
-from uwulm.training.autograd import Tensor
-from uwulm.training.optimizers import (
+from nn_from_scratch.core.autograd import Tensor
+from nn_from_scratch.core.optimizers import (
+    SGD,
     AdaGrad,
     Adam,
     AdamW,
     RMSProp,
-    SGD,
 )
-
 
 GRADIENTS = [
     np.array([0.2, -0.3, 0.5], dtype=np.float64),

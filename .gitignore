@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+
+# experiment artifacts: keep only README plots (*.png under plots/)
+*.npz
+*.csv
+*.json
+!pyproject.toml
+!uv.lock
+!**/package.json
+outputs/**/*.html
+plots/*.json
+plots/*.npz
+plots/*.csv
