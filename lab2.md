@@ -5,10 +5,10 @@
 Запуск:
 
 ```bash
-uv run lab_2
+uv run lab_2 --output-dir outputs/lab2_mnist
 ```
 
-Артефакты в `plots/`: `loss_curve.png`, `confusion_matrix.png`, `roc_curve.png`, `tsne_3d.html`, `metrics.json`, `mnist_cnn_model.npz`, `training_log.csv`.
+Артефакты в `outputs/lab2_mnist/`: `loss_curve.png`, `confusion_matrix.png`, `roc_curve.png`, `tsne_3d.html`, `tsne_2d.png`, `metrics.json`, `mnist_cnn_model.npz`, `training_log.csv`.
 
 ## Файлы
 
@@ -23,31 +23,31 @@ uv run lab_2
 
 `epochs=30`, `batch_size=100`, `lr=0.05`, `target_loss=1e-4`, `patience=5`, `seed=42`, `tsne_max_points=3000`, `tsne_perplexity=30`.
 
-## Лучшие метрики (`plots/metrics.json`)
+## Лучшие метрики (`outputs/lab2_mnist/metrics.json`)
 
 | Метрика | Значение |
 |---|---|
-| accuracy | 0.9440 |
-| F1 macro / weighted | 0.9434 / 0.9439 |
-| AUC macro | 0.9975 |
+| accuracy | 0.9556 |
+| F1 macro / weighted | 0.9551 / 0.9555 |
+| AUC macro | 0.9984 |
 
-Худшие классы по F1: `9` — 0.9106 (путается с `4`: 78 случаев `4→9`, 68 случаев `9→4`), `8` — 0.9253, `3` — 0.9288. Лучший класс: `1` — 0.9772.
+Худшие классы по F1: `9` — 0.9281, `3` — 0.9387, `8` — 0.9404. Топ путаницы: `4→9` (82), `5→3` (49), `9→4` (47). Лучший класс: `1` — 0.9801.
 
 ## Графики
 
-- `plots/loss_curve.png` — train/val loss по эпохам:
+- `outputs/lab2_mnist/loss_curve.png` — train/val loss по эпохам:
 
-![loss](plots/loss_curve.png)
+![loss](outputs/lab2_mnist/loss_curve.png)
 
-- `plots/roc_curve.png` — one-vs-rest ROC, AUC macro 0.9975:
+- `outputs/lab2_mnist/roc_curve.png` — one-vs-rest ROC, AUC macro 0.9984:
 
-![roc](plots/roc_curve.png)
+![roc](outputs/lab2_mnist/roc_curve.png)
 
-- `plots/confusion_matrix.png` — матрица ошибок 10×10:
+- `outputs/lab2_mnist/confusion_matrix.png` — матрица ошибок 10×10:
 
-![cm](plots/confusion_matrix.png)
+![cm](outputs/lab2_mnist/confusion_matrix.png)
 
-- `plots/tsne_3d.html` — интерактивный 3D t-SNE 128-d эмбеддингов (открыть в браузере).
-- `plots/tsne_2d.png` — двумерный t-SNE входных изображений (1500 точек):
+- `outputs/lab2_mnist/tsne_3d.html` — интерактивный 3D t-SNE 128-d эмбеддингов (открыть в браузере).
+- `outputs/lab2_mnist/tsne_2d.png` — двумерный t-SNE входных изображений (1500 точек):
 
-![tsne2d](plots/tsne_2d.png)
+![tsne2d](outputs/lab2_mnist/tsne_2d.png)

@@ -11,11 +11,11 @@ Run: `uv run lab_1 hydra.run.dir=plots/lab1/hydra`
 
 ## Lab 2 (MNIST CNN)
 
-`plots/`: `loss_curve.png`, `confusion_matrix.png`, `roc_curve.png`,
-`tsne_3d.html`, `tsne_2d.png`, `metrics.json` (acc 0.944, F1 macro 0.943, AUC 0.997),
+`outputs/lab2_mnist/`: `loss_curve.png`, `confusion_matrix.png`, `roc_curve.png`,
+`tsne_3d.html`, `tsne_2d.png`, `metrics.json` (acc 0.9556, F1 macro 0.9551, AUC 0.9984),
 `mnist_cnn_model.npz`, `training_log.csv`.
 
-Run: `uv run lab_2`
+Run: `uv run lab_2 --output-dir outputs/lab2_mnist`
 
 ## Lab 3 (Steel recurrent CV)
 
