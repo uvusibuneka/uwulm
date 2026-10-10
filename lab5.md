@@ -57,3 +57,7 @@ uv run lab_5 --data data/raw/russian_comments_from_2ch_pikabu.csv \
 - `outputs/lab5_4l_word_nb/confusion_matrix.png`:
 
 ![cm](outputs/lab5_4l_word_nb/confusion_matrix.png)
+
+## Ландшафт ошибки
+
+`outputs/lab5_4l_word_nb/loss_landscape.html` — интерактивный 3D-ландшафт train-loss вокруг лучшей точки (открыть в браузере; считается через `uv run lab_5_landscape --random-only`, 289 точек, фильтр-нормализованные направления по Goldstein, без GPU). Ландшафт мёртво-плоский: min 0.1083, max 0.1101, среднее 0.1090 на радиусе 1.0. Вывод: ниже в этой окрестности давить некуда — разрыв train 0.11 vs test 0.36 это generalization gap, а не недооптимизация. Дальше только обобщение: данные, аугментации, регуляризация.

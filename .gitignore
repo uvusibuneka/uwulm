@@ -15,6 +15,7 @@ __pycache__/
 !**/package.json
 outputs/**/*.html
 !outputs/**/tsne_3d.html
+!outputs/**/loss_landscape.html
 plots/*.json
 plots/*.npz
 plots/*.csv

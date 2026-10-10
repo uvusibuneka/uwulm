@@ -9,8 +9,13 @@ from sklearn.model_selection import train_test_split
 
 from nn_from_scratch.core.autograd import CrossEntropyLoss
 from nn_from_scratch.lab5.data import (
+    FEATURE_DIM,
+    NB_DIM,
+    TFIDF_DIM,
     ToxicCommentsDataset,
     Vocabulary,
+    build_idf_table,
+    build_nb_table,
     deduplicate_toxic_comments,
     load_toxic_comments,
     preprocess_toxic_comments,
@@ -38,6 +43,9 @@ def parse_args():
     parser.add_argument("--pooling", choices=("mean", "max", "cls", "attn", "meanmax"), default="mean")
     parser.add_argument("--jk", choices=("none", "concat"), default="none")
     parser.add_argument("--feature-dim", type=int, default=0)
+    parser.add_argument("--text-features", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--tfidf-features", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--nb-features", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--test-size", type=float, default=0.2)
     parser.add_argument("--val-size", type=float, default=0.15)
     parser.add_argument("--deduplicate", choices=("none", "max", "drop"), default="max")
@@ -50,6 +58,8 @@ def parse_args():
     parser.add_argument("--grid-size", type=int, default=17)
     parser.add_argument("--radius", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--random-only", action=argparse.BooleanOptionalAction, default=False,
+                        help="Random filter-normalized directions around --model-path, no checkpoints.")
     return parser.parse_args()
 
 
@@ -125,10 +135,34 @@ def build_trajectory_basis(checkpoint_paths, seed):
     return template, start, dir_x, dir_y, coords
 
 
-def restore_parameters_old(model, path: Path):
-    state = np.load(path)
-    for i, param in enumerate(model.parameters()):
-        param.data[...] = state[f"param_{i}"]
+def random_filter_dirs(template_params, seed):
+    """Two orthogonal Gaussian directions, Goldstein-style filter normalization."""
+    rng = np.random.default_rng(seed)
+    dirs = []
+    for _ in range(2):
+        parts = []
+        for param in template_params:
+            gauss = rng.normal(size=param.shape)
+            if gauss.ndim >= 2:
+                axes = tuple(range(1, gauss.ndim))
+                weight_norm = np.linalg.norm(param, axis=axes, keepdims=True)
+                gauss_norm = np.linalg.norm(gauss, axis=axes, keepdims=True)
+            else:
+                weight_norm = np.linalg.norm(param)
+                gauss_norm = np.linalg.norm(gauss)
+            parts.append(gauss * (weight_norm / max(float(np.mean(gauss_norm)), 1e-12)))
+        flat = np.concatenate([part.reshape(-1) for part in parts])
+        dirs.append(flat / np.linalg.norm(flat))
+    dir_x = dirs[0]
+    raw_y = dirs[1] - np.dot(dirs[1], dir_x) * dir_x
+    return dir_x, normalize_direction(raw_y)
+
+
+def random_basis(model, seed):
+    template = [param.data.copy() for param in model.parameters()]
+    start = flatten(template)
+    dir_x, dir_y = random_filter_dirs(template, seed)
+    return template, start, dir_x, dir_y, [(0.0, 0.0)]
 
 
 def snapshot_parameters(model):
@@ -174,12 +208,25 @@ def make_landscape_dataset(args):
         min_frequency=args.min_frequency,
         vectorizer=args.vectorizer,
     )
+    use_text = args.text_features or (args.feature_dim > 0 and not (
+        args.tfidf_features or args.nb_features))
+    idf_table = (
+        build_idf_table(train_frame["text"].tolist()) if args.tfidf_features else {}
+    )
+    nb_table = (
+        build_nb_table(train_frame["text"].tolist(), train_frame["label"].tolist())
+        if args.nb_features else {}
+    )
     return ToxicCommentsDataset(
         texts=train_subset["text"].tolist(),
         labels=train_subset["label"].tolist(),
         vocabulary=vocabulary,
         max_length=args.max_length,
-        use_text_features=args.feature_dim > 0,
+        use_text_features=use_text,
+        use_tfidf_features=args.tfidf_features,
+        idf_table=idf_table,
+        use_nb_features=args.nb_features,
+        nb_table=nb_table,
         vectorizer=args.vectorizer,
     ), vocabulary
 
@@ -246,10 +293,15 @@ def plot_landscape(alphas, betas, losses, trajectory, output_path: Path):
     fig.write_html(output_path)
 
 
+def effective_feature_dim(args) -> int:
+    return ((FEATURE_DIM if args.text_features or args.feature_dim > 0 else 0)
+            + (TFIDF_DIM if args.tfidf_features else 0)
+            + (NB_DIM if args.nb_features else 0))
+
+
 def main():
     args = parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
-
     dataset, vocabulary = make_landscape_dataset(args)
     model = ToxicTransformer(
         vocab_size=len(vocabulary),
@@ -262,15 +314,22 @@ def main():
         pad_id=vocabulary.pad_id,
         pooling=args.pooling,
         jk=args.jk,
-        feature_dim=args.feature_dim,
+        feature_dim=effective_feature_dim(args),
         attention_mode=args.attention_mode,
     )
     checkpoint_paths = list_checkpoints(args.checkpoint_dir)
-    template, start, dir_x, dir_y, trajectory_coords = build_trajectory_basis(
-        checkpoint_paths,
-        args.seed,
-    )
-    train_length = max(alpha for alpha, _ in trajectory_coords)
+    if args.random_only:
+        load_state = np.load(args.model_path)
+        for i, param in enumerate(model.parameters()):
+            param.data[...] = load_state[f"param_{i}"]
+        template, start, dir_x, dir_y, trajectory_coords = random_basis(model, args.seed)
+        train_length = args.radius
+    else:
+        template, start, dir_x, dir_y, trajectory_coords = build_trajectory_basis(
+            checkpoint_paths,
+            args.seed,
+        )
+        train_length = max(alpha for alpha, _ in trajectory_coords)
     margin = args.radius * train_length
     alphas = np.linspace(-margin, train_length + margin, args.grid_size)
     betas = np.linspace(-margin, margin, args.grid_size)
