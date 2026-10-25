@@ -60,6 +60,11 @@ def parse_args():
     parser.add_argument("--grad-clip", type=float, default=1.0)
     parser.add_argument("--head-lr-mult", type=float, default=5.0,
                         help="голова учится быстрее тела")
+    parser.add_argument("--dropout", type=float, default=0.1,
+                        help="dropout backbone при файнтюне")
+    parser.add_argument("--balanced", action="store_true",
+                        help="сбалансированные батчи (50/50 toxic/non-toxic)")
+    parser.add_argument("--pool", default="mean|max", choices=("mean", "mean|max"))
     parser.add_argument("--array-backend", choices=("auto", "numpy", "cupy"),
                         default="cupy")
     parser.add_argument("--seed", type=int, default=42)
@@ -71,17 +76,24 @@ def parse_args():
 # ------------------------------ модель ------------------------------
 
 class PooledClassifier:
-    """Backbone NanoGPT + mean-pool реальных позиций + линейная голова."""
+    """Backbone NanoGPT + mean+max-pool (или только mean) + линейная голова.
 
-    def __init__(self, backbone: NanoGPT):
+    masked-max: паддированные позиции получают константу (-1e9), так что
+    softmax-максимум по реальным позициям не искажается.
+    """
+
+    def __init__(self, backbone: NanoGPT, pool: str = "mean|max"):
         self.backbone = backbone
-        w = np.random.randn(backbone.d_model, 2) * 0.02
+        self.pool = pool
+        d = backbone.d_model
+        in_dim = d * (2 if "|" in pool else 1)
+        w = np.random.randn(in_dim, 2) * 0.02
         b = np.zeros(2)
         self.head_w = Tensor(w.astype(np.float32))
         self.head_b = Tensor(b.astype(np.float32))
 
-    def features(self, batch_ids: np.ndarray, widths: np.ndarray) -> Tensor:
-        """Скрытые состояния + mean-pool по первым widths позициям."""
+    def features(self, batch_ids: np.ndarray, widths: np.ndarray) -> tuple[Tensor, ...]:
+        """Пуллинг скрытых состояний по первым widths позициям (по частям)."""
         xp = get_array_module()
         ids = xp.asarray(batch_ids)
         h = self.backbone.embedding(ids)
@@ -90,16 +102,30 @@ class PooledClassifier:
             h = block(h, positions=positions)
         h = self.backbone.norm(h)  # [B, T, d]
 
-        mask3d = xp.asarray(
-            (np.arange(batch_ids.shape[1])[None, :]
-             < widths[:, None]).astype(np.float32),
-        )[:, :, None]
-        pooled = (h * Tensor(mask3d)).sum(axis=1)
-        widths_sum = xp.asarray(widths.astype(np.float32))[:, None]
-        return pooled / Tensor(widths_sum)
+        mask3d_np = (
+            np.arange(batch_ids.shape[1])[None, :] < widths[:, None]
+        ).astype(np.float32)[:, :, None]
+        mask3d = Tensor(xp.asarray(mask3d_np))
+        masked_neg = Tensor(xp.asarray((mask3d_np - 1.0) * 1e9))
+
+        parts = []
+        if "mean" in self.pool:
+            pooled_mean = (h * mask3d).sum(axis=1)
+            widths_sum = xp.asarray(widths.astype(np.float32))[:, None]
+            parts.append(pooled_mean / Tensor(widths_sum))
+        if "max" in self.pool:
+            parts.append((h * mask3d + masked_neg).max(axis=1))
+        if len(parts) == 1:
+            return parts[0]
+        return tuple(parts)
 
     def logits(self, batch_ids: np.ndarray, widths: np.ndarray) -> Tensor:
         pooled = self.features(batch_ids, widths)
+        if isinstance(pooled, tuple):
+            d = self.backbone.d_model
+            return (pooled[0] @ self.head_w[:d]
+                    + pooled[1] @ self.head_w[d:]
+                    + self.head_b)
         return pooled @ self.head_w + self.head_b
 
     def parameters(self):
@@ -267,11 +293,12 @@ def main() -> int:
         n_layers=config["n_layers"],
         d_ff=config["d_ff"],
         context_length=config["context_length"],
-        dropout=config.get("dropout", 0.0),
+        dropout=args.dropout,  # регуляризация файнтюна (в претрейне была 0)
     )
-    clf = PooledClassifier(backbone)
+    clf = PooledClassifier(backbone, pool=args.pool)
     n_params = sum(int(p.data.size) for p in clf.parameters())
-    print(f"параметров всего: {n_params / 1e6:.2f}M", flush=True)
+    print(f"параметров всего: {n_params / 1e6:.2f}M "
+          f"(pool={args.pool}, dropout={args.dropout})", flush=True)
 
     back_params = clf.backbone.parameters()
     head_params = [clf.head_w, clf.head_b]
@@ -292,7 +319,9 @@ def main() -> int:
         **config,
         "task": "toxic_classification",
         "token_cap": args.token_cap,
-        "head": {"type": "mean_pool_linear", "classes": 2},
+        "head": {"type": "mean_pool_linear", "classes": 2, "pool": args.pool},
+        "dropout": args.dropout,
+        "balanced": bool(args.balanced),
         "val_share": args.val_share,
         "seed": args.seed,
         "steps": args.steps,
@@ -313,16 +342,50 @@ def main() -> int:
     order = np.arange(len(train))
     rng.shuffle(order)
     cursor = 0
+    if args.balanced:
+        pos_pool = [i for i, (_, y) in enumerate(train) if y == 1]
+        neg_pool = [i for i, (_, y) in enumerate(train) if y == 0]
+        rng.shuffle(pos_pool)
+        rng.shuffle(neg_pool)
+        pos_cur = neg_cur = 0
+        print(f"balanced-батчи: {len(pos_pool)} toxic / {len(neg_pool)} non",
+              flush=True)
+
+    def next_index_even(odd: bool) -> int:
+        nonlocal pos_cur, neg_cur
+        pool, attr = (pos_pool, "pos") if odd else (neg_pool, "neg")
+        cur = pos_cur if odd else neg_cur
+        if cur >= len(pool):
+            cur = 0
+            rng.shuffle(pool)
+        idx = pool[cur]
+        if odd:
+            pos_cur = cur + 1
+        else:
+            neg_cur = cur + 1
+        return idx
 
     for step in range(1, args.steps + 1):
-        batch_idx = []
-        while len(batch_idx) < args.batch_size:
-            if cursor >= len(order):
-                cursor = 0
-                rng.shuffle(order)
-            batch_idx.append(order[cursor])
-            cursor += 1
-        chunk = [train[i] for i in batch_idx]
+        if args.balanced:
+            half = args.batch_size // 2
+            idx = []
+            for parity in (False, True) * half:
+                idx.append(next_index_even(parity))
+            for _ in range(args.batch_size - len(idx)):
+                if cursor >= len(order):
+                    cursor = 0
+                    rng.shuffle(order)
+                idx.append(order[cursor])
+                cursor += 1
+        else:
+            idx = []
+            while len(idx) < args.batch_size:
+                if cursor >= len(order):
+                    cursor = 0
+                    rng.shuffle(order)
+                idx.append(order[cursor])
+                cursor += 1
+        chunk = [train[i] for i in idx]
         docs = [d for d, _ in chunk]
         ys = [y for _, y in chunk]
         xs, ys_arr, widths = collate(docs, ys, pad_value=eot_id)

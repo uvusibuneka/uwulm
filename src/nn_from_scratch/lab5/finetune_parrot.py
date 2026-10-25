@@ -297,7 +297,8 @@ def main() -> int:
             prompt = f"Вопрос: {question} Ответ:"
             prompt_ids = [bos_id] + bpe.encode(prompt)
             out_ids = generate(model, prompt_ids, args.sample_tokens,
-                               temperature=0.9, top_k=40, eot_id=eot_id, rng=rng)
+                               temperature=0.9, top_k=40, eot_id=eot_id,
+                               loop_window=10, rng=rng)
             generated = bpe.decode(out_ids)
             print(f"  qa@{step}: {generated[:220]}", flush=True)
 

@@ -64,23 +64,23 @@ def parse_args():
                         help="Не докачивать источники, которых нет")
     # архитектура
     parser.add_argument("--vocab-size", type=int, default=8192)
-    parser.add_argument("--d-model", type=int, default=256)
-    parser.add_argument("--n-heads", type=int, default=4)
-    parser.add_argument("--n-layers", type=int, default=4)
-    parser.add_argument("--d-ff", type=int, default=1024)
-    parser.add_argument("--context", type=int, default=128)
+    parser.add_argument("--d-model", type=int, default=384)
+    parser.add_argument("--n-heads", type=int, default=8)
+    parser.add_argument("--n-layers", type=int, default=6)
+    parser.add_argument("--d-ff", type=int, default=1536)
+    parser.add_argument("--context", type=int, default=256)
     parser.add_argument("--dropout", type=float, default=0.0)
     # обучение
-    parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--steps", type=int, default=4000)
+    parser.add_argument("--batch-size", type=int, default=24)
+    parser.add_argument("--steps", type=int, default=16000)
     parser.add_argument("--lr", type=float, default=3e-3)
     parser.add_argument("--min-lr", type=float, default=3e-4)
     parser.add_argument("--warmup-steps", type=int, default=100)
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--grad-clip", type=float, default=1.0)
     # данные
-    parser.add_argument("--max-tokens", type=int, default=6_000_000)
-    parser.add_argument("--comments-weight", type=int, default=2)
+    parser.add_argument("--max-tokens", type=int, default=12_000_000)
+    parser.add_argument("--comments-weight", type=int, default=3)
     parser.add_argument("--kinopoisk-weight", type=int, default=1)
     parser.add_argument("--bpe-sample-chars", type=int, default=4_000_000)
     parser.add_argument("--workers", type=int, default=16)
@@ -88,7 +88,7 @@ def parse_args():
                         default="auto")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--log-every", type=int, default=50)
-    parser.add_argument("--sample-every", type=int, default=400)
+    parser.add_argument("--sample-every", type=int, default=800)
     parser.add_argument("--sample-tokens", type=int, default=100)
     parser.add_argument("--temperature", type=float, default=0.9)
     parser.add_argument("--top-k", type=int, default=40)
@@ -389,6 +389,7 @@ def main() -> int:
                 temperature=args.temperature,
                 top_k=args.top_k,
                 eot_id=eot_id,
+                loop_window=10,
                 rng=rng,
             )
             sample_text = bpe.decode(sample_ids).replace("<eot>", " | ").strip()

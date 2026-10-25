@@ -55,20 +55,26 @@ def generate(
     top_k: int = 0,
     eot_id: int | None = None,
     repeat_ids: tuple[int, ...] = (),
+    loop_window: int = 0,
     rng=None,
 ) -> list[int]:
-    """Авторегрессивная генерация (граф пересоздаётся каждый шаг)."""
+    """Авторегрессивная генерация (граф пересоздаётся каждый шаг).
+
+    loop_window > 0 блокирует токены, уже встречавшиеся среди последних
+    loop_window сгенерированных, — убирает циклы вида "в 2015 году в 2007 году".
+    """
     xp = get_array_module()
     if rng is None:
         rng = np.random.default_rng(42)
     tokens = list(prompt_tokens)
     out: list[int] = []
-    last_logits_cache = None
 
     for _ in range(max_new_tokens):
         window = np.asarray(tokens[-model.context_length:], dtype=int)
         logits = model(xp.asarray(window)[None, :])
         next_logits = to_numpy(logits.data[0, -1]).astype(np.float64)
+        if loop_window and out:
+            next_logits[out[-loop_window:]] = -np.inf
         for token_id in repeat_ids:
             if out and out[-1] == token_id:
                 next_logits[token_id] = -np.inf

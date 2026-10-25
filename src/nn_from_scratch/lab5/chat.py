@@ -38,6 +38,8 @@ def parse_args():
     parser.add_argument("--temperature", type=float, default=0.85)
     parser.add_argument("--top-k", type=int, default=50)
     parser.add_argument("--max-new-tokens", type=int, default=96)
+    parser.add_argument("--loop-window", type=int, default=8,
+                        help="блокировать токены из последних N сгенерированных")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--array-backend", choices=("auto", "numpy"), default="numpy")
     parser.add_argument("--rollback", action="store_true",
@@ -97,6 +99,7 @@ def reply(model, bpe, prompt: str, mode: str, args, rng) -> str:
         temperature=args.temperature,
         top_k=args.top_k,
         eot_id=eot_id,
+        loop_window=args.loop_window,
         rng=rng,
     )
     text = bpe.decode(out_ids)
