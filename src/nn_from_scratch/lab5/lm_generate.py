@@ -1,0 +1,102 @@
+"""Общие утилиты генерации для NanoGPT (претрейн-сэмплы и чат)."""
+
+import numpy as np
+
+from nn_from_scratch.core.backend import (
+    backend_name,
+    free_gpu_memory,
+    get_array_module,
+    set_array_backend,
+    to_numpy,
+)
+from nn_from_scratch.lab5.bpe import ByteLevelBPE
+from nn_from_scratch.lab5.lm_corpus import BOS, EOT
+
+_BPE_CACHE: dict[str, ByteLevelBPE] = {}
+
+
+def load_bpe_cached(bpe_path) -> ByteLevelBPE:
+    key = str(bpe_path)
+    if key not in _BPE_CACHE:
+        _BPE_CACHE[key] = ByteLevelBPE.load(bpe_path)
+    return _BPE_CACHE[key]
+
+
+def eot_id_of(bpe: ByteLevelBPE) -> int:
+    return bpe.special_to_id[EOT]
+
+
+def bos_id_of(bpe: ByteLevelBPE) -> int:
+    return bpe.special_to_id[BOS]
+
+
+def sample_next(logits: np.ndarray, temperature: float, top_k: int,
+                rng) -> int:
+    """Сэмплирование следующего токена из логитов [-1] позиции."""
+    if temperature != 1.0 and temperature > 0:
+        logits = logits / temperature
+    if top_k and top_k > 0 and top_k < len(logits):
+        cut = np.partition(logits, -top_k)[-top_k]
+        logits = np.where(logits < cut, -np.inf, logits)
+    logits = logits - logits.max()
+    probs = np.exp(logits)
+    total = probs.sum()
+    if not np.isfinite(total) or total <= 0:
+        return int(np.argmax(probs))
+    probs = probs / total
+    return int(rng.choice(len(probs), p=probs))
+
+
+def generate(
+    model,
+    prompt_tokens: list[int],
+    max_new_tokens: int,
+    temperature: float = 1.0,
+    top_k: int = 0,
+    eot_id: int | None = None,
+    repeat_ids: tuple[int, ...] = (),
+    rng=None,
+) -> list[int]:
+    """Авторегрессивная генерация (граф пересоздаётся каждый шаг)."""
+    xp = get_array_module()
+    if rng is None:
+        rng = np.random.default_rng(42)
+    tokens = list(prompt_tokens)
+    out: list[int] = []
+    last_logits_cache = None
+
+    for _ in range(max_new_tokens):
+        window = np.asarray(tokens[-model.context_length:], dtype=int)
+        logits = model(xp.asarray(window)[None, :])
+        next_logits = to_numpy(logits.data[0, -1]).astype(np.float64)
+        for token_id in repeat_ids:
+            if out and out[-1] == token_id:
+                next_logits[token_id] = -np.inf
+        token = sample_next(next_logits, temperature, top_k, rng)
+        tokens.append(token)
+        out.append(token)
+        del logits
+        if eot_id is not None and token == eot_id:
+            break
+    return out
+
+
+def generate_text(model, bpe: ByteLevelBPE, prompt: str, max_new_tokens: int,
+                  use_bos: bool = True, temperature: float = 1.0,
+                  top_k: int = 0, rng=None) -> str:
+    """Промпт -> текст; генерация до <eot> или max_new_tokens."""
+    prompt_ids = []
+    if use_bos:
+        prompt_ids.append(bos_id_of(bpe))
+    prompt_ids.extend(bpe.encode(prompt))
+    eot_id = eot_id_of(bpe)
+    out_ids = generate(
+        model,
+        prompt_ids,
+        max_new_tokens,
+        temperature=temperature,
+        top_k=top_k,
+        eot_id=eot_id,
+        rng=rng,
+    )
+    return bpe.decode(out_ids).replace("<eot>", "").strip()

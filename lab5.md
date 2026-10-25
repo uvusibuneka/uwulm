@@ -61,3 +61,35 @@ uv run lab_5 --data data/raw/russian_comments_from_2ch_pikabu.csv \
 ## Ландшафт ошибки
 
 `outputs/lab5_4l_word_nb/loss_landscape.html` — интерактивный 3D-ландшафт train-loss вокруг лучшей точки (открыть в браузере; считается через `uv run lab_5_landscape --random-only`, 289 точек, фильтр-нормализованные направления по Goldstein, без GPU). Ландшафт мёртво-плоский: min 0.1083, max 0.1101, среднее 0.1090 на радиусе 1.0. Вывод: ниже в этой окрестности давить некуда — разрыв train 0.11 vs test 0.36 это generalization gap, а не недооптимизация. Дальше только обобщение: данные, аугментации, регуляризация.
+
+## LM-этап: претрейн NanoGPT → LoRA «матерный попугай» → классификатор токсичности (2026-10-25)
+
+Продолжение лабы: тот же корпус, но иная архитектура — самописный каузальный декодер на нашем autograd-ядре (`src/nn_from_scratch/lab5/nanogpt.py`, `nn.py` получил `causal=True`, RoPE уже был).
+
+### Претрейн LM (`pretrain_lm.py`)
+
+- Корпус «шире, матерный и не только»: 2ch/Пикабу (все 14k комментов, вес ×2) + Кинопоиск `blinoff/kinopoisk` (11.9k обзоров после фильтра, 2.5M токенов) + **ru-Wikipedia из готового датасета `wikimedia/wikipedia (20231101.ru)`, 30 000 статей = 28.5M токенов** (API-сэмплер остался фоллбэком; поток ограничен `--max-tokens 6_000_000`, перемешивание по документам).
+- BPE: byte-level, `train_fast_bpe` (heap + инкрементальные счётчики, детерминированный tie-break), vocab_size 8192 → **actual 8194** (256 байт + 7935 мержей + `<bos>`/`<eot>`).
+- Сервер (4×RTX 6000, cupy-cuda12x 14.2.0 backend через `get_array_backend`): d_model 256, 4 слоя, ctx 128, batch 32, **4000 шагов, 10,2k tok/s**.
+- Кривая: loss 9.01 → 5.25@400 → 3.35@4000; **val loss 3.8582** (best, шаг ~3200) → перплексия exp(3.86)≈47.
+- Артефакты (`outputs/lab5_lm/`): `bpe.json`, `config.json` (архитектура + фактический vocab), `best_ckpt.npz`, `ckpt.npz`, `log.csv`.
+- Сэмплы: псевдо-энциклопедический стиль («… был перенесен в сан Исаакиевом…», русский «поэсмен, феодал, писатель»), грамматический скелет уже правильный, факты — шум. Ожидаемо для 4M параметров × 6M токенов.
+
+### LoRA-файнтюн «матерный попугай» (`finetune_parrot.py`, `lora.py`)
+
+- Только label=1 (4,826 токсичных комментов → 7,169 доков с QA-вариантами `Вопрос: … Ответ: …`, qa-share 0.5).
+- LoRA r=8, alpha=16 на `Wq,Wk,Wv,Wo,fc1,fc2` (24 адаптера), тело заморожено; AdamW lr 1e-3 cosine, 1200 шагов.
+- Результат: qa-сэмпл «Мать с ними же? - Новоку это ты думаешь? - А в Москве…», локальная демка: «Шоферка. Вто не вижу.», «Хевик мне» — тон 2ch/Пикабу прилетел (короткие, нервные, с обрывками лексики корпуса), что и есть цель «попугая».
+- Артефакты (`outputs/lab5_parrot/`): `lora.npz` (1.2 МБ), `adapter_paths.json` (24 пути), `config.json`.
+
+### Классификатор токсичности на предобученном трансформере (`lm_classifier.py`)
+
+- Backbone LM → mean-pool реальных позиций (правый паддинг корректен по построению: causal-attention не видит «будущее») → Linear(d_model→2); полный finetune тела lr 1e-4, голова ×5 быстрее; стратифицированный 85/15 сплит.
+- **Val: F1 toxiс = 0.8412, accuracy 0.8918** (порог 0.45, confusion tp=620 fp=130 fn=104 tn=1308) против 0.808 у старого MLP+NB-бейзлайна — **+3.3 п.п. F1 от переноса с LM-претрейна**. Time 609 c на RTX 6000.
+- Артефакты (`outputs/lab5_lm_clf/`): `best_ckpt.npz` (+`.json` с метриками), `ckpt.npz`, `config.json`, `log.csv`, `metrics.json`.
+
+### Эксплуатационные заметки (cupy + сервер)
+
+- Ключевой класс багов при переходе numpy→cupy: неявные `np.asarray(cupy_array)` и `param.data[...] = numpy_array` — в LM-коде вычищено через `backend.to_numpy()` / `xp.asarray()` (`lm_generate`, `finetune_parrot.load_base`, `chat`, `lora.state`, `lm_classifier`).
+- Wikipedia API: нужен User-Agent (403), ограничение частоты (429) → переиспользование rejection-limit'а: `fetch_wikipedia_hf` (готовый датасет, стриминг) как основной, API с ретраями/бэкоффом — фоллбэк.
+- Демо: `PYTHONPATH=src python3 -m nn_fromscratch.lab5.chat --lm-dir outputs/lab5_lm --lora outputs/lab5_parrot --mode qa` / `--mode chat` / `--rollback`. Мат выводится как есть (осознанное решение постановки задачи).

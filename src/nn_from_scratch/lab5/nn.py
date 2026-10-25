@@ -219,7 +219,9 @@ class TransformerBlock(Module):
         use_rope=False,
         rope_base=10000.0,
         max_len=4096,
+        causal=False,
     ):
+        self.causal = causal
         self.attn_layer = MultiheadAttention(
             d_model,
             n_heads,
@@ -237,7 +239,7 @@ class TransformerBlock(Module):
 
     def forward(self, x, positions=None):
         h = self.attn_norm(x)
-        h = self.attn_layer(h, positions=positions)
+        h = self.attn_layer(h, causal=self.causal, positions=positions)
         h = self.attn_dropout(h)
         x = x + h
         x = self.ffn(x)
