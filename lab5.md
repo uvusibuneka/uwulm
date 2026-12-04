@@ -8,7 +8,7 @@
 uv run lab_5 --data data/raw/russian_comments_from_2ch_pikabu.csv \
   --output-dir outputs/lab5_4l_word_nb \
   --deduplicate max --epochs 30 --batch-size 128 --max-length 48 \
-  --d-model 32 --d-ff 64 --heads 4 --layers 4 --pooling meanmax --jk concat \
+  --d-model 32 --d-ff 64 --heads 4 --layers 4 \
   --text-features --tfidf-features --nb-features \
   --scheduler cosine --warmup-epochs 2 --lr 8e-05 --min-lr 3e-06 --dropout 0.04 \
   --patience 10 --threshold-grid-size 181 --seed 42 --array-backend cupy
@@ -19,10 +19,10 @@ uv run lab_5 --data data/raw/russian_comments_from_2ch_pikabu.csv \
 | Файл | Назначение |
 |---|---|
 | `src/nn_from_scratch/lab5/model.py` | `ToxicTransformer`: эмбеддинги + RoPE, блоки, пулинг `meanmax`, JK-concat, ручные признаки, голова |
-| `src/nn_from_scratch/lab5/nn.py` | Слои: `TokenEmbedding`, `PositionalEncoding`, `RoPE`, `MultiheadAttention`, `FFN`, `TransformerBlock`, `BidirectionalTransformerBlock`, `LayerNorm`, `Dropout`, `GELU`, `SoftMax`, `Sequential`, `Residual` |
+| `src/nn_from_scratch/lab5/nn.py` | Слои: `TokenEmbedding`, `PositionalEncoding`, `RoPE`, `MultiheadAttention`, `FFN`, `TransformerBlock`, `LayerNorm`, `Dropout`, `GELU`, `SoftMax`, `Sequential`, `Residual` |
 | `src/nn_from_scratch/lab5/train.py` | Обучение: CE/focal с весами классов, oversample, contrastive pretrain, MLM/word pretrain, warmup+cosine, threshold по val-F1, early stopping, чекпоинты, graceful shutdown |
 | `src/nn_from_scratch/lab5/data.py` | Токенизация, нормализация, 14 ручных фичей, TF-IDF агрегаты (6), NB log-count ratios (4), аугментации, `Vocabulary`, `ToxicCommentsDataset`, дедуп |
-| `src/nn_from_scratch/lab5/bpe.py` | `ByteLevelBPE` (заготовка) |
+| `src/nn_from_scratch/lab5/extra/bpe.py` | `ByteLevelBPE` (заготовка) |
 
 ## Конфиг
 
@@ -64,7 +64,7 @@ uv run lab_5 --data data/raw/russian_comments_from_2ch_pikabu.csv \
 
 ## LM-этап: претрейн NanoGPT → LoRA «матерный попугай» → классификатор токсичности (2026-10-25)
 
-Продолжение лабы: тот же корпус, но иная архитектура — самописный каузальный декодер на нашем autograd-ядре (`src/nn_from_scratch/lab5/nanogpt.py`, `nn.py` получил `causal=True`, RoPE уже был).
+Продолжение лабы: тот же корпус, но иная архитектура — самописный каузальный декодер на нашем autograd-ядре (`src/nn_from_scratch/lab5/extra/nanogpt.py`, `nn.py` получил `causal=True`, RoPE уже был).
 
 ### Претрейн LM (`pretrain_lm.py`)
 
@@ -92,4 +92,4 @@ uv run lab_5 --data data/raw/russian_comments_from_2ch_pikabu.csv \
 
 - Ключевой класс багов при переходе numpy→cupy: неявные `np.asarray(cupy_array)` и `param.data[...] = numpy_array` — в LM-коде вычищено через `backend.to_numpy()` / `xp.asarray()` (`lm_generate`, `finetune_parrot.load_base`, `chat`, `lora.state`, `lm_classifier`).
 - Wikipedia API: нужен User-Agent (403), ограничение частоты (429) → переиспользование rejection-limit'а: `fetch_wikipedia_hf` (готовый датасет, стриминг) как основной, API с ретраями/бэкоффом — фоллбэк.
-- Демо: `PYTHONPATH=src python3 -m nn_fromscratch.lab5.chat --lm-dir outputs/lab5_lm --lora outputs/lab5_parrot --mode qa` / `--mode chat` / `--rollback`. Мат выводится как есть (осознанное решение постановки задачи).
+- Демо: `PYTHONPATH=src python3 -m nn_from_scratch.lab5.extra.chat --lm-dir outputs/lab5_lm --lora outputs/lab5_parrot --mode qa` / `--mode chat` / `--rollback`. Мат выводится как есть (осознанное решение постановки задачи).

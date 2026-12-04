@@ -24,20 +24,17 @@ def trial_grid():
     lrs = [3e-4, 5e-4]
     warmups = [1, 2, 3]
     dropouts = [0.1, 0.15]
-    poolings = ["attn", "meanmax"]
     contrastive = [0.0, 0.02]
-    for lr, warmup, dropout, pooling, contrastive_weight in product(
+    for lr, warmup, dropout, contrastive_weight in product(
         lrs,
         warmups,
         dropouts,
-        poolings,
         contrastive,
     ):
         yield {
             "lr": lr,
             "warmup_epochs": warmup,
             "dropout": dropout,
-            "pooling": pooling,
             "contrastive_weight": contrastive_weight,
         }
 
@@ -67,8 +64,6 @@ def main():
             str(args.seed),
             "--loss",
             "focal",
-            "--jk",
-            "concat",
             "--scheduler",
             "cosine",
             "--hard-example-mining",

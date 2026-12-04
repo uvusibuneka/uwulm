@@ -6,7 +6,7 @@
 
 Команды: /mode qa|chat, /temp <x>, /topk <k>, /exit (или Ctrl+C два раза).
 Пример:
-  PYTHONPATH=src python -m nn_from_scratch.lab5.chat \
+  PYTHONPATH=src python -m nn_from_scratch.lab5.extra.chat \
       --lm-dir outputs/lab5_lm --lora outputs/lab5_parrot --mode qa
 """
 
@@ -18,15 +18,15 @@ from pathlib import Path
 import numpy as np
 
 from nn_from_scratch.core.backend import get_array_module, set_array_backend
-from nn_from_scratch.lab5.bpe import ByteLevelBPE
-from nn_from_scratch.lab5.lm_generate import (
+from nn_from_scratch.lab5.extra.bpe import ByteLevelBPE
+from nn_from_scratch.lab5.extra.lm_generate import (
     bos_id_of,
     eot_id_of,
     generate,
     load_bpe_cached,
 )
-from nn_from_scratch.lab5.lora import attach_lora, load_lora_into_model
-from nn_from_scratch.lab5.nanogpt import NanoGPT
+from nn_from_scratch.lab5.extra.lora import attach_lora, load_lora_into_model
+from nn_from_scratch.lab5.extra.nanogpt import NanoGPT
 
 
 def parse_args():

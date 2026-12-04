@@ -40,8 +40,6 @@ def parse_args():
     parser.add_argument("--layers", type=int, default=1)
     parser.add_argument("--d-ff", type=int, default=64)
     parser.add_argument("--dropout", type=float, default=0.1)
-    parser.add_argument("--pooling", choices=("mean", "max", "cls", "attn", "meanmax"), default="mean")
-    parser.add_argument("--jk", choices=("none", "concat"), default="none")
     parser.add_argument("--feature-dim", type=int, default=0)
     parser.add_argument("--text-features", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--tfidf-features", action=argparse.BooleanOptionalAction, default=False)
@@ -50,7 +48,6 @@ def parse_args():
     parser.add_argument("--val-size", type=float, default=0.15)
     parser.add_argument("--deduplicate", choices=("none", "max", "drop"), default="max")
     parser.add_argument("--vectorizer", choices=("word", "char-ngram"), default="word")
-    parser.add_argument("--attention-mode", choices=("standard", "bidirectional"), default="standard")
     parser.add_argument("--clean-text", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--punctuation-features", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--normalize-obfuscated", action=argparse.BooleanOptionalAction, default=False)
@@ -311,11 +308,7 @@ def main():
         d_ff=args.d_ff,
         n_layers=args.layers,
         dropout=args.dropout,
-        pad_id=vocabulary.pad_id,
-        pooling=args.pooling,
-        jk=args.jk,
         feature_dim=effective_feature_dim(args),
-        attention_mode=args.attention_mode,
     )
     checkpoint_paths = list_checkpoints(args.checkpoint_dir)
     if args.random_only:

@@ -37,8 +37,6 @@ def parse_args():
     parser.add_argument("--heads", type=int, default=2)
     parser.add_argument("--layers", type=int, default=1)
     parser.add_argument("--d-ff", type=int, default=64)
-    parser.add_argument("--pooling", choices=("mean", "max", "cls", "attn", "meanmax"), default="meanmax")
-    parser.add_argument("--jk", choices=("none", "concat"), default="concat")
     parser.add_argument("--deduplicate", choices=("none", "max", "drop"), default="max")
     parser.add_argument("--test-size", type=float, default=0.2)
     parser.add_argument("--val-size", type=float, default=0.15)
@@ -67,8 +65,6 @@ def load_model(args, vocabulary, checkpoint):
         d_ff=args.d_ff,
         n_layers=args.layers,
         dropout=0.0,
-        pooling=args.pooling,
-        jk=args.jk,
         feature_dim=0,
     )
     state = np.load(checkpoint)

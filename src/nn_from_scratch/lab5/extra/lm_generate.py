@@ -9,8 +9,8 @@ from nn_from_scratch.core.backend import (
     set_array_backend,
     to_numpy,
 )
-from nn_from_scratch.lab5.bpe import ByteLevelBPE
-from nn_from_scratch.lab5.lm_corpus import BOS, EOT
+from nn_from_scratch.lab5.extra.bpe import ByteLevelBPE
+from nn_from_scratch.lab5.extra.lm_corpus import BOS, EOT
 
 _BPE_CACHE: dict[str, ByteLevelBPE] = {}
 

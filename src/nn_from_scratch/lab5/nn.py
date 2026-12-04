@@ -246,54 +246,6 @@ class TransformerBlock(Module):
         return x
 
 
-class BidirectionalTransformerBlock(Module):
-    def __init__(
-        self,
-        d_model,
-        n_heads,
-        d_ff,
-        dropout=0.1,
-        use_rope=False,
-        rope_base=10000.0,
-        max_len=4096,
-    ):
-        self.forward_attn = MultiheadAttention(
-            d_model,
-            n_heads,
-            use_rope=use_rope,
-            rope_base=rope_base,
-            max_len=max_len,
-        )
-        self.backward_attn = MultiheadAttention(
-            d_model,
-            n_heads,
-            use_rope=use_rope,
-            rope_base=rope_base,
-            max_len=max_len,
-        )
-        self.fuse = Linear(d_model * 2, d_model)
-        self.attn_norm = LayerNorm(d_model)
-        self.attn_dropout = Dropout(dropout)
-        self.ffn = Residual(
-            fn=FFN(d_model, d_ff),
-            norm=LayerNorm(d_model),
-            dropout=Dropout(dropout),
-        )
-
-    def forward(self, x, positions=None):
-        h = self.attn_norm(x)
-        forward = self.forward_attn(h, causal=True, positions=positions)
-        reversed_h = h[:, ::-1, :]
-        reversed_positions = positions[::-1] if positions is not None else None
-        backward = self.backward_attn(reversed_h, causal=True, positions=reversed_positions)
-        backward = backward[:, ::-1, :]
-        h = self.fuse(Tensor.concatenate([forward, backward], axis=-1))
-        h = self.attn_dropout(h)
-        x = x + h
-        x = self.ffn(x)
-        return x
-
-
 class TokenEmbedding(Module):
     def __init__(self, vocab_size, d_model):
         np = get_array_module()

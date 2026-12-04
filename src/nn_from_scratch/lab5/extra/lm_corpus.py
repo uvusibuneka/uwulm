@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from .bpe import ByteLevelBPE, GPT2_PAT
-from .data import load_toxic_comments
+from ..data import load_toxic_comments
 
 EOT = "<eot>"
 BOS = "<bos>"

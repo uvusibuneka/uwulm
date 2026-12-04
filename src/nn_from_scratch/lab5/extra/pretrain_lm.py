@@ -4,7 +4,7 @@
 Артефакты: outputs/lab5_lm/{bpe.json, config.json, ckpt.npz, best_ckpt.npz, log.csv}.
 
 Пример:
-  PYTHONPATH=src python -m nn_from_scratch.lab5.pretrain_lm --steps 4000
+  PYTHONPATH=src python -m nn_from_scratch.lab5.extra.pretrain_lm --steps 4000
   Лог в человекочитаемом виде, Ctrl+C graceful (веса сохраняются).
 """
 
@@ -27,8 +27,8 @@ from nn_from_scratch.core.backend import (
     to_numpy,
 )
 from nn_from_scratch.core.optimizers import AdamW
-from nn_from_scratch.lab5.bpe import ByteLevelBPE
-from nn_from_scratch.lab5.lm_corpus import (
+from nn_from_scratch.lab5.extra.bpe import ByteLevelBPE
+from nn_from_scratch.lab5.extra.lm_corpus import (
     EOT,
     build_comments_corpus,
     clean_doc,
@@ -39,19 +39,20 @@ from nn_from_scratch.lab5.lm_corpus import (
     fetch_wikipedia_ru,
     train_fast_bpe,
 )
-from nn_from_scratch.lab5.lm_generate import (
+from nn_from_scratch.lab5.extra.lm_generate import (
     eot_id_of,
     generate,
 )
-from nn_from_scratch.lab5.nanogpt import NanoGPT
+from nn_from_scratch.lab5.extra.nanogpt import NanoGPT
 
-SOURCES = ("comments", "kinopoisk", "wiki")
+SOURCES = ("comments", "kinopoisk", "wiki", "ok")
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description="NanoGPT LM pretrain")
     parser.add_argument("--out-dir", type=Path, default=Path("outputs/lab5_lm"))
     parser.add_argument("--corpus-dir", type=Path, default=Path("data/lm_corpus"))
+    parser.add_argument("--ok-archive", type=Path, help="Pretrain only on filtered OK.ru comments")
     parser.add_argument("--csv", type=Path,
                         default=Path("data/raw/russian_comments_from_2ch_pikabu.csv"))
     parser.add_argument("--wiki-pages", type=int, default=2000)
@@ -99,6 +100,10 @@ def parse_args():
 
 def ensure_corpus(args) -> dict[str, Path]:
     args.corpus_dir.mkdir(parents=True, exist_ok=True)
+    if args.ok_archive is not None:
+        from nn_from_scratch.lab5.extra.ok_corpus import build_ok_corpus
+
+        return {"ok": build_ok_corpus(args.ok_archive, args.csv, args.corpus_dir)}
     paths: dict[str, Path] = {}
 
     comments_path = args.corpus_dir / "comments.txt"
@@ -175,7 +180,8 @@ def ensure_bpe(args, corpus_paths: dict[str, Path]) -> ByteLevelBPE:
 
 def tokens_for_source(args, name: str, corpus_path: Path) -> np.ndarray:
     """Закодированный поток отдельного источника, с кэшем .npy."""
-    cache = args.corpus_dir / f"{name}_tokens.npy"
+    cache_dir = args.out_dir if name == "ok" else args.corpus_dir
+    cache = cache_dir / f"{name}_tokens.npy"
     stat = corpus_path.stat()
     if cache.exists():
         try:

@@ -25,26 +25,17 @@ from pathlib import Path
 
 import numpy as np
 
-# Запуск файла напрямую (python amp.py): добавляем src/ в путь
-# для абсолютного импорта пакета nn_from_scratch.
-_SRC_DIR = str(Path(__file__).resolve().parents[2])
+_SRC_DIR = str(Path(__file__).resolve().parents[3])
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-from nn_from_scratch.core.autograd import Tensor  # noqa: E402
-from nn_from_scratch.core.backend import get_array_module  # noqa: E402
+from nn_from_scratch.core.autograd import Tensor
+from nn_from_scratch.core.backend import get_array_module
 
 FP32 = np.float32
 
 
 class AMP:
-    """autocast (совместимый по API контекст) + GradScaler.
-
-    enabled=True:  fp16-политика forward — внутри Tensor; здесь master-weight,
-                   loss scaling, skip-шаг по inf/nan и динамика S.
-    enabled=False: fp32-режим для отладки — обычный шаг, S не меняется.
-    """
-
     def __init__(
         self,
         params: list[Tensor],
@@ -58,9 +49,6 @@ class AMP:
         self._params: list[Tensor] = list(params)
         self._lr = float(lr)
         self._enabled = bool(enabled)
-
-        # S — python float на протяжении всей жизни (не Tensor):
-        # ни лишних аллокаций, ни кастов.
         self._scale = float(init_scale)
         self._growth_factor = float(growth_factor)
         self._backoff_factor = float(backoff_factor)
@@ -69,14 +57,10 @@ class AMP:
 
         self._found_inf = False
         self._unscaled = False
-
-        # fp32 master-веса: единственное место жизни обновлений.
         self._master = [p.data.astype(FP32).copy() for p in self._params]
 
     @contextmanager
     def autocast(self) -> Iterator[None]:
-        """Совместимо по API с torch.autocast: политика mixed precision
-        (какие операции в каком формате) уже реализована внутри Tensor."""
         yield
 
     def scale(self, loss: Tensor) -> Tensor:

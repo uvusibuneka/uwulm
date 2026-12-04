@@ -6,7 +6,7 @@
   - QA:     <bos> Вопрос: {шаблон} Ответ: {комментарий} <eot>
 Базовые веса заморожены, обновляются только адаптеры.
 
-  PYTHONPATH=src python -m nn_from_scratch.lab5.finetune_parrot \
+  PYTHONPATH=src python -m nn_from_scratch.lab5.extra.finetune_parrot \
       --base outputs/lab5_lm --steps 1200
 """
 
@@ -29,15 +29,15 @@ from nn_from_scratch.core.backend import (
     to_numpy,
 )
 from nn_from_scratch.core.optimizers import AdamW
-from nn_from_scratch.lab5.bpe import ByteLevelBPE
+from nn_from_scratch.lab5.extra.bpe import ByteLevelBPE
 from nn_from_scratch.lab5.data import load_toxic_comments
-from nn_from_scratch.lab5.lora import (
+from nn_from_scratch.lab5.extra.lora import (
     attach_lora,
     frozen_parameters,
     lora_parameters,
 )
-from nn_from_scratch.lab5.lm_generate import bos_id_of, eot_id_of, generate
-from nn_from_scratch.lab5.nanogpt import NanoGPT
+from nn_from_scratch.lab5.extra.lm_generate import bos_id_of, eot_id_of, generate
+from nn_from_scratch.lab5.extra.nanogpt import NanoGPT
 
 
 def parse_args():
@@ -310,7 +310,7 @@ def main() -> int:
         arrays[f"{index}_B"] = np.asarray(to_numpy(state["B"]))
     np.savez(args.out_dir / "lora.npz", **arrays)
     with open(args.out_dir / "adapter_paths.json", "w", encoding="utf-8") as f:
-        json.dump([path_key for _, path_key in sorted(attached.items())],
+        json.dump([path_key for path_key, _ in sorted(attached.items())],
                   f, ensure_ascii=False, indent=2)
     if log_rows:
         with open(args.out_dir / "log.csv", "w", newline="", encoding="utf-8") as f:

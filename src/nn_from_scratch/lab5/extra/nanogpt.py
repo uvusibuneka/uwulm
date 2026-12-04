@@ -8,10 +8,10 @@ NanoGPT     — настоящий декодер-трансформер на б
 
 import numpy as np
 
-from ..core.autograd import Tensor
-from ..core.backend import get_array_module
-from ..core.layers import Module
-from .nn import (
+from ...core.autograd import Tensor
+from ...core.backend import get_array_module
+from ...core.layers import Module
+from ..nn import (
     LayerNorm,
     Sequential,
     TokenEmbedding,

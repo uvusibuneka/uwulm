@@ -11,9 +11,9 @@ import json
 
 import numpy as np
 
-from ..core.autograd import Tensor
-from ..core.backend import get_array_module, to_numpy
-from ..core.layers import Linear, Module
+from ...core.autograd import Tensor
+from ...core.backend import get_array_module, to_numpy
+from ...core.layers import Linear, Module
 
 
 class LoRALinear(Module):

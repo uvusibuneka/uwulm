@@ -84,9 +84,6 @@ def parse_args():
     parser.add_argument("--layers", type=int, default=1)
     parser.add_argument("--d-ff", type=int, default=64)
     parser.add_argument("--dropout", type=float, default=0.08)
-    parser.add_argument("--pooling", choices=("mean", "max", "cls", "attn", "meanmax"), default="meanmax")
-    parser.add_argument("--jk", choices=("none", "concat"), default="concat")
-    parser.add_argument("--attention-mode", choices=("standard", "bidirectional"), default="standard")
     parser.add_argument("--mlp-pretrain-epochs", type=int, default=0)
     parser.add_argument("--mlp-pretrain-task", choices=("masked-word", "next-word", "sampled-word"), default="masked-word")
     parser.add_argument("--mlp-pretrain-lr", type=float, default=5e-4)
@@ -695,7 +692,7 @@ def build_loss_landscape(args):
     command = [
         sys.executable,
         "-m",
-        "nn_from_scratch.lab5.landscape",
+        "nn_from_scratch.lab5.extra.landscape",
         "--data",
         str(args.data),
         "--checkpoint-dir",
@@ -718,14 +715,12 @@ def build_loss_landscape(args):
         str(args.d_ff),
         "--dropout",
         str(args.dropout),
-        "--pooling",
-        str(args.pooling),
-        "--jk",
-        str(args.jk),
         "--feature-dim",
         str((FEATURE_DIM if args.text_features else 0) + (TFIDF_DIM if args.tfidf_features else 0) + (NB_DIM if args.nb_features else 0)),
         "--test-size",
         str(args.test_size),
+        "--val-size",
+        str(args.val_size),
         "--deduplicate",
         str(args.deduplicate),
         "--clean-text" if args.clean_text else "--no-clean-text",
@@ -733,8 +728,6 @@ def build_loss_landscape(args):
         "--normalize-obfuscated" if args.normalize_obfuscated else "--no-normalize-obfuscated",
         "--vectorizer",
         str(args.vectorizer),
-        "--attention-mode",
-        str(args.attention_mode),
         "--samples",
         str(args.landscape_samples),
         "--grid-size",
@@ -851,11 +844,7 @@ def main():
         d_ff=args.d_ff,
         n_layers=args.layers,
         dropout=args.dropout,
-        pad_id=vocabulary.pad_id,
-        pooling=args.pooling,
-        jk=args.jk,
         feature_dim=(FEATURE_DIM if args.text_features else 0) + (TFIDF_DIM if args.tfidf_features else 0) + (NB_DIM if args.nb_features else 0),
-        attention_mode=args.attention_mode,
     )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     save_run_config(args, args.output_dir)

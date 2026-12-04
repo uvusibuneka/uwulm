@@ -13,7 +13,7 @@ mean-pool по реальным (не паддированным) позиция
 config.json, log.csv, metrics.json}
 
 Пример:
-  PYTHONPATH=src python -m nn_from_scratch.lab5.lm_classifier \
+  PYTHONPATH=src python -m nn_from_scratch.lab5.extra.lm_classifier \
       --base outputs/lab5_lm --array-backend cupy --steps 1200
 """
 
@@ -34,10 +34,10 @@ from nn_from_scratch.core.backend import (
     to_numpy,
 )
 from nn_from_scratch.core.optimizers import AdamW
-from nn_from_scratch.lab5.bpe import ByteLevelBPE
-from nn_from_scratch.lab5.data import load_toxic_comments
-from nn_from_scratch.lab5.lm_corpus import BOS, EOT
-from nn_from_scratch.lab5.nanogpt import NanoGPT
+from nn_from_scratch.lab5.extra.bpe import ByteLevelBPE
+from nn_from_scratch.lab5.data import deduplicate_toxic_comments, load_toxic_comments
+from nn_from_scratch.lab5.extra.lm_corpus import BOS, EOT
+from nn_from_scratch.lab5.extra.nanogpt import NanoGPT
 
 
 def parse_args():
@@ -50,6 +50,8 @@ def parse_args():
     parser.add_argument("--token-cap", type=int, default=100,
                         help="максимум токенов тела документа (без BOS/EOT)")
     parser.add_argument("--val-share", type=float, default=0.15)
+    parser.add_argument("--historical-test", action="store_true")
+    parser.add_argument("--scratch", action="store_true", help="Use the base tokenizer and architecture with random weights")
     # обучение
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--steps", type=int, default=1200)
@@ -70,6 +72,8 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--log-every", type=int, default=50)
     parser.add_argument("--eval-every", type=int, default=200)
+    parser.add_argument("--resume-weights", type=Path)
+    parser.add_argument("--patience", type=int, default=0, help="Stop after this many validation checks without improvement")
     return parser.parse_args()
 
 
@@ -263,6 +267,15 @@ def main() -> int:
     eot_id = bpe.special_to_id[EOT]
 
     df = load_toxic_comments(args.csv)
+    if args.historical_test:
+        from sklearn.model_selection import train_test_split
+
+        df = deduplicate_toxic_comments(df, conflict_strategy="max")
+        train_val, test_frame = train_test_split(df, test_size=0.2, random_state=42, stratify=df.label)
+        train_frame, val_frame = train_test_split(
+            train_val, test_size=0.15, random_state=42, stratify=train_val.label
+        )
+        df = __import__("pandas").concat([train_frame, val_frame])
     texts = df["text"].astype(str).tolist()
     labels = df["label"].astype(int).to_numpy()
     print(f"данные: {len(texts)} комментариев "
@@ -283,6 +296,10 @@ def main() -> int:
            for i in list(idx_pos[:n_pos_val]) + list(idx_neg[:n_neg_val])]
     train = [(encoded[i], int(labels[i]))
              for i in list(idx_pos[n_pos_val:]) + list(idx_neg[n_neg_val:])]
+    if args.historical_test:
+        examples = list(zip(encoded, labels.tolist()))
+        train, val = examples[:len(train_frame)], examples[len(train_frame):]
+        rng = np.random.default_rng(args.seed)
     print(f"train={len(train)} val={len(val)} "
           f"(val toxic={sum(1 for _, y in val if y == 1)})", flush=True)
 
@@ -302,11 +319,11 @@ def main() -> int:
 
     back_params = clf.backbone.parameters()
     head_params = [clf.head_w, clf.head_b]
-    state = np.load(args.base / "best_ckpt.npz")
     xp0 = get_array_module()
-    for i, param in enumerate(back_params):
-        param.data[...] = xp0.asarray(state[f"param_{i}"])
-    print(f"backbone загружен из {args.base / 'best_ckpt.npz'}", flush=True)
+    if not args.scratch:
+        with np.load(args.base / "best_ckpt.npz") as state:
+            for i, param in enumerate(back_params):
+                param.data[...] = xp0.asarray(state[f"param_{i}"])
 
     body_optimizer = AdamW(lr=args.lr, params=back_params,
                            weight_decay=args.weight_decay)
@@ -318,6 +335,8 @@ def main() -> int:
     config_out = {
         **config,
         "task": "toxic_classification",
+        "historical_test": args.historical_test,
+        "scratch": args.scratch,
         "token_cap": args.token_cap,
         "head": {"type": "mean_pool_linear", "classes": 2, "pool": args.pool},
         "dropout": args.dropout,
@@ -337,6 +356,16 @@ def main() -> int:
 
     best_f1 = -1.0
     best_step = 0
+    if args.resume_weights:
+        with np.load(args.resume_weights) as state:
+            for i, param in enumerate(clf.parameters()):
+                param.data[...] = xp0.asarray(state[f"param_{i}"])
+        backbone.eval()
+        initial = evaluate(clf, val, args.batch_size, pad_value=eot_id)
+        best_f1 = initial["f1"]
+        save_model(clf, args.out_dir / "best_ckpt.npz", config_out, metrics={"step": 0, **initial})
+        print(f"  val@0: f1={best_f1:.4f}", flush=True)
+    stale = 0
     start_time = time.time()
 
     order = np.arange(len(train))
@@ -424,20 +453,51 @@ def main() -> int:
                   f"acc={metrics['accuracy']:.4f} thr={metrics['threshold']:.2f} "
                   f"conf={metrics['confusion']}", flush=True)
             if metrics["f1"] > best_f1:
+                stale = 0
                 best_f1 = metrics["f1"]
                 best_step = step
                 save_model(clf, args.out_dir / "best_ckpt.npz", config_out,
                            metrics={"step": step, **metrics})
                 print(f"    новый best f1={metrics['f1']:.4f}", flush=True)
+            else:
+                stale += 1
             with open(log_path, "a", encoding="utf-8") as f_log:
                 csv.writer(f_log).writerow([
                     step, "", metrics["loss"], metrics["f1"], metrics["accuracy"],
                     body_optimizer.lr])
+            if args.patience and stale >= args.patience:
+                print(f"Early stopping at step {step}", flush=True)
+                break
 
     backbone.eval()
     final = evaluate(clf, val, args.batch_size, pad_value=eot_id)
     save_model(clf, args.out_dir / "ckpt.npz", config_out, metrics=final)
     summary = {"best_f1": best_f1, "best_step": best_step, **final}
+    if args.historical_test:
+        from sklearn.metrics import average_precision_score, f1_score as sklearn_f1, roc_auc_score
+
+        best_path = args.out_dir / "best_ckpt.npz"
+        with np.load(best_path) as state:
+            for i, param in enumerate(clf.parameters()):
+                param.data[...] = xp0.asarray(state[f"param_{i}"])
+        threshold = json.loads(best_path.with_suffix(".json").read_text(encoding="utf-8"))["metrics"]["threshold"]
+        docs = encode_dataset(bpe, test_frame.text.tolist(), bos_id, eot_id, args.token_cap)
+        y = test_frame.label.to_numpy(dtype=int)
+        scores = []
+        for start in range(0, len(docs), args.batch_size):
+            end = start + args.batch_size
+            xs, _, widths = collate(docs[start:end], y[start:end], eot_id)
+            scores.append(eval_batch_probs(clf, xs, widths))
+        scores = np.concatenate(scores)
+        pred = scores >= threshold
+        tp, fp, fn, tn = confusion_counts(pred, y)
+        summary["test"] = dict(
+            n=len(y), threshold=threshold, f1=f1_score(tp, fp, fn),
+            macro_f1=float(sklearn_f1(y, pred, average="macro")), accuracy=float(np.mean(pred == y)),
+            roc_auc=float(roc_auc_score(y, scores)), average_precision=float(average_precision_score(y, scores)),
+            tp=tp, fp=fp, fn=fn, tn=tn,
+        )
+        np.savez_compressed(args.out_dir / "test_predictions.npz", labels=y, scores=scores, predictions=pred)
     with open(args.out_dir / "metrics.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=1)
     print(f"итог: best f1={best_f1:.4f} (шаг {best_step}), "
