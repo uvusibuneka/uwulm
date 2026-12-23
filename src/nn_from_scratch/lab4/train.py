@@ -15,18 +15,8 @@ from sklearn.metrics import classification_report, ConfusionMatrixDisplay, f1_sc
 from ..core.autograd import CrossEntropyLoss, Tensor
 from ..core.backend import backend_name, get_array_module, set_array_backend, to_numpy
 from ..core.optimizers import Adam
-from .data import load_mnist
-from .model import GANVAE, DigitClassifier, bce_logits, float32, sigmoid
-
-
-LATENT_DIM = 64
-NOISE_STD = 0.2
-BETA = 0.25
-ADV_WEIGHT = 3.0
-
-
-def corrupt(x, rng):
-    return np.clip(x + rng.normal(0, NOISE_STD, x.shape).astype(np.float32), 0, 1)
+from .data import NOISE_STD, corrupt, split_mnist
+from .model import ADV_WEIGHT, BETA, LATENT_DIM, GANVAE, DigitClassifier, float32, sigmoid, train_step
 
 
 def batches(x, batch_size):
@@ -59,33 +49,6 @@ def train_classifier(classifier, train_x, train_y, val_x, val_y, args, rng):
         metrics = {'classifier_loss': total / len(train_x), 'classifier_val_f1': f1}
         mlflow.log_metrics(metrics, step=epoch)
         logging.info(f'classifier epoch {epoch}: {metrics}')
-
-
-def train_batch(model, clean, noisy, opt_d, opt_vae):
-    xp = get_array_module()
-    real = Tensor(clean)
-    reconstructed, mu, logvar = model(Tensor(noisy))
-    prior = model.generator(Tensor(xp.random.standard_normal((len(clean), LATENT_DIM)).astype(xp.float32)))
-    restored, generated = sigmoid(reconstructed), sigmoid(prior)
-    d = model.discriminator
-    opt_d.zero_grad()
-    real_loss = bce_logits(d(real), Tensor(1.0)).mean()
-    fake_loss = (bce_logits(d(Tensor(restored.data)), Tensor(0.0)).mean()
-                 + bce_logits(d(Tensor(generated.data)), Tensor(0.0)).mean()) * Tensor(0.5)
-    d_loss = (real_loss + fake_loss) * Tensor(0.5)
-    d_loss.backward()
-    opt_d.step()
-
-    opt_vae.zero_grad()
-    opt_d.zero_grad()
-    recon_loss = bce_logits(reconstructed, real).sum(axis=1).mean()
-    kl_loss = (mu * mu + logvar.exp() - logvar - Tensor(1.0)).sum(axis=1).mean() * Tensor(0.5)
-    adv_loss = (bce_logits(d(restored), Tensor(1.0)).mean()
-                + bce_logits(d(generated), Tensor(1.0)).mean()) * Tensor(0.5)
-    total = recon_loss + Tensor(BETA) * kl_loss + Tensor(ADV_WEIGHT) * adv_loss
-    total.backward()
-    opt_vae.step()
-    return np.array([float(v.data) for v in (total, recon_loss, kl_loss, adv_loss, d_loss)])
 
 
 def reconstruct(model, x, batch_size):
@@ -124,21 +87,8 @@ def report(y, predictions, prefix, output_dir):
     return result
 
 
-def run(args):
+def fit_vae(model, classifier, train_x, val_x, val_y, val_noisy, args, rng):
     xp = get_array_module()
-    rng = np.random.default_rng(42)
-    xp.random.seed(42)
-    (train_x, train_y), (test_x, test_y) = load_mnist(args.data_dir)
-    order = rng.permutation(len(train_x))
-    val_idx, train_idx = order[:5000], order[5000:5000 + args.max_train_samples]
-    val_x, val_y = train_x[val_idx], train_y[val_idx]
-    train_x, train_y = train_x[train_idx], train_y[train_idx]
-    val_noisy = corrupt(val_x, rng)
-    test_noisy = corrupt(test_x, rng)
-    model = float32(GANVAE(LATENT_DIM))
-    classifier = float32(DigitClassifier())
-    train_classifier(classifier, train_x, train_y, val_x, val_y, args, rng)
-    save_weights(classifier, args.output_dir / 'classifier.npz')
     opt_d = Adam(0.0003, model.discriminator.parameters())
     opt_vae = Adam(0.001, model.encoder.parameters() + model.generator.parameters())
     fixed_z = Tensor(xp.random.standard_normal((64, LATENT_DIM)).astype(xp.float32))
@@ -150,7 +100,7 @@ def run(args):
         total = np.zeros(len(names))
         for indices in batches(rng.permutation(len(train_x)), args.batch_size):
             clean = train_x[indices]
-            total += len(clean) * train_batch(model, clean, corrupt(clean, rng), opt_d, opt_vae)
+            total += len(clean) * train_step(model, clean, corrupt(clean, rng), opt_d, opt_vae)
         restored, _ = reconstruct(model, val_noisy, args.batch_size)
         f1 = f1_score(val_y, classify(classifier, restored, args.batch_size), average='macro')
         mse = float(np.mean((restored - val_x) ** 2))
@@ -171,6 +121,10 @@ def run(args):
     with np.load(args.output_dir / 'model.npz') as weights:
         for i, p in enumerate(model.parameters()):
             p.data[...] = xp.asarray(weights[f'param_{i}'])
+    return history
+
+
+def evaluate(model, classifier, test_x, test_y, test_noisy, args, history):
     restored, latents = reconstruct(model, test_noisy, args.batch_size)
     mse = float(np.mean((restored - test_x) ** 2))
     mlflow.log_metrics({'test_mse': mse, 'test_psnr': -10 * np.log10(mse), 'noisy_mse': float(np.mean((test_noisy-test_x)**2))})
@@ -189,6 +143,21 @@ def run(args):
     axes[0].figure.savefig(args.output_dir / 'losses.png', dpi=140)
     plt.close(axes[0].figure)
 
+
+def run(args):
+    rng = np.random.default_rng(42)
+    get_array_module().random.seed(42)
+    (train_x, train_y), (val_x, val_y), (test_x, test_y) = split_mnist(
+        args.data_dir, rng, args.max_train_samples
+    )
+    val_noisy = corrupt(val_x, rng)
+    test_noisy = corrupt(test_x, rng)
+    model = float32(GANVAE(LATENT_DIM))
+    classifier = float32(DigitClassifier())
+    train_classifier(classifier, train_x, train_y, val_x, val_y, args, rng)
+    save_weights(classifier, args.output_dir / 'classifier.npz')
+    history = fit_vae(model, classifier, train_x, val_x, val_y, val_noisy, args, rng)
+    evaluate(model, classifier, test_x, test_y, test_noisy, args, history)
 
 def main():
     parser = argparse.ArgumentParser()
