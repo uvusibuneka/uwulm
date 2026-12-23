@@ -15,12 +15,12 @@ uv run lab_1 hydra.run.dir=plots/lab1/hydra
 | Файл | Назначение |
 |---|---|
 | `src/nn_from_scratch/lab1/model.py` | `Mushrooms` — MLP `Linear(in→256) → Sigmoid → Linear(256→2) → Sigmoid` |
-| `src/nn_from_scratch/lab1/train.py` | Обучение: hydra-entrypoint, SGD + `CrossEntropyLoss`, 50 эпох, batch 32; функции `evaluate`, `mean_loss`, `plot_loss_curves`, `save_parameters/training_log/metrics` |
+| `src/nn_from_scratch/lab1/train.py` | Обучение: hydra-entrypoint, SGD + `CrossEntropyLoss`, 50 эпох, batch 32; функции `evaluate` и `epoch_loss` |
 | `src/nn_from_scratch/lab1/data.py` | `MushroomDataset(TabularDataset)` — табличный датасет лабы |
 | `src/nn_from_scratch/lab1/onehot.py` | `OneHotEncoding` — one-hot категориальных колонок с дропом последней категории |
 | `src/nn_from_scratch/lab1/configs/config.yaml` | Шаблон hydra-конфига (`d_model: 256`) |
 
-Примечание: `main(cfg)` принимает hydra-конфиг, но гиперпараметры (50 эпох, batch 32, `d_model=256`) зашиты в коде и из `cfg` не читаются.
+`main(cfg)` читает `model.d_model` из Hydra-конфига. Число эпох (50) и размер батча (32) заданы в коде.
 
 ## Конфиг (фактический, из кода)
 
