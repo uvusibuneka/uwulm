@@ -1,90 +1,89 @@
 from ..core.autograd import Tensor
 from ..core.backend import get_array_module
 from ..core.layers import Linear, Module
-from .nn import (
-    GELU,
-    Dropout,
-    LayerNorm,
-    Sequential,
-    TokenEmbedding,
-    TransformerBlock,
-)
+from .nn import Dropout, MultiheadAttention, RMSNorm, SoftMax, SwiGLU, TokenEmbedding
+
+
+class Experts(Module):
+    def __init__(self, width, hidden):
+        self.router = Linear(width, 4, bias=False)
+        self.shared = SwiGLU(width, hidden)
+        self.experts = [SwiGLU(width, hidden) for _ in range(4)]
+        self.softmax = SoftMax()
+
+    def forward(self, x, mask):
+        xp = get_array_module()
+        flat = x.reshape(-1, x.data.shape[-1])
+        idx = xp.flatnonzero(mask.reshape(-1))
+        real = flat[idx]
+        scores = self.router(real)
+        probabilities = self.softmax(scores)
+        chosen = xp.argsort(-scores.data, axis=1)[:, :2]
+        rows = xp.arange(len(idx))[:, None]
+        weights = self.softmax(scores[rows, chosen])
+        routed = self.shared(real)
+        for expert_id, expert in enumerate(self.experts):
+            row, slot = xp.where(chosen == expert_id)
+            if row.size:
+                output = expert(real[row]) * weights[row, slot].reshape(-1, 1)
+                routed = routed.scatter_add(row, output)
+        fractions = xp.bincount(chosen.reshape(-1), minlength=4) / chosen.size
+        balance = (probabilities.mean(axis=0) * Tensor(fractions.astype(xp.float32))).sum() * Tensor(4.0)
+        output = Tensor(xp.zeros_like(flat.data)).scatter_add(idx, routed)
+        return output.reshape(*x.data.shape), balance
+
+
+class Block(Module):
+    def __init__(self, width, hidden, heads, dropout, sparse):
+        self.attention = MultiheadAttention(width, heads, use_rope=True, max_len=256)
+        self.attn_norm = RMSNorm(width)
+        self.ffn_norm = RMSNorm(width)
+        self.ffn = Experts(width, hidden) if sparse else SwiGLU(width, hidden * 2)
+        self.dropout = Dropout(dropout)
+        self.sparse = sparse
+
+    def forward(self, x, mask):
+        x = x + self.dropout(self.attention(self.attn_norm(x), padding_mask=~mask))
+        h = self.ffn_norm(x)
+        if self.sparse:
+            h, balance = self.ffn(h, mask)
+        else:
+            h, balance = self.ffn(h), Tensor(0.0)
+        return x + self.dropout(h), balance
 
 
 class ToxicTransformer(Module):
-    def __init__(
-        self,
-        vocab_size: int,
-        d_model: int = 32,
-        n_heads: int = 4,
-        d_ff: int = 64,
-        n_layers: int = 4,
-        max_len: int = 48,
-        dropout: float = 0.04,
-        feature_dim: int = 0,
-    ):
-        super().__init__()
+    def __init__(self, vocab_size, width=64, sparse=True, feature_dim=0):
+        self.embedding = TokenEmbedding(vocab_size, width)
+        self.blocks = [Block(width, width * 2, 4, 0.15, sparse and i == 1) for i in range(2)]
+        self.norm = RMSNorm(width)
+        self.dropout = Dropout(0.15)
+        self.hidden = Linear(width * 6 + feature_dim, width)
+        self.output = Linear(width, 2)
+        xp = get_array_module()
+        for parameter in self.parameters():
+            parameter.data = parameter.data.astype(xp.float32)
 
-        self.feature_dim = feature_dim
-        self.encoded_dim = d_model * 2 * (n_layers + 1) + feature_dim
-
-        self.embed = Sequential(
-            TokenEmbedding(vocab_size, d_model),
-            Dropout(dropout),
-        )
-        self.blocks = Sequential(*[
-            TransformerBlock(
-                d_model=d_model,
-                n_heads=n_heads,
-                d_ff=d_ff,
-                dropout=dropout,
-                use_rope=True,
-                max_len=max_len,
-            )
-            for _ in range(n_layers)
-        ])
-
-        self.norm = LayerNorm(d_model)
-        self.attn_pool_score = Linear(d_model, 1)
-        self.classifier = Sequential(
-            Linear(self.encoded_dim, d_model),
-            GELU(),
-            Dropout(dropout),
-            Linear(d_model, 2),
-        )
-
-    def encode(self, idx, text_features=None):
-        np = get_array_module()
-        idx = np.asarray(idx)
-        positions = np.arange(idx.shape[1])
-
-        x = self.embed(idx)
+    def forward(self, ids, features):
+        xp = get_array_module()
+        mask = ids != 0
+        mask_t = Tensor(mask[:, :, None].astype(xp.float32))
+        counts = mask_t.sum(axis=1)
+        x = self.dropout(self.embedding(ids))
         states = [x]
-        for block in self.blocks.layers:
-            x = block(x, positions=positions)
+        balance = Tensor(0.0)
+        for block in self.blocks:
+            x, aux = block(x, mask)
+            balance = balance + aux
             states.append(x)
         states[-1] = self.norm(states[-1])
+        pooled = [Tensor.concatenate([(state * mask_t).sum(axis=1) / counts,
+                                      state.masked_fill(~mask[:, :, None], -1e9).max(axis=1)], axis=1)
+                  for state in states]
+        h = self.hidden(Tensor.concatenate([*pooled, Tensor(features)], axis=1)).tanh()
+        return self.output(self.dropout(h)), balance
 
-        x = Tensor.concatenate(
-            [self._pool_state(state, idx) for state in states],
-            axis=1,
-        )
-        if self.feature_dim > 0:
-            if text_features is None:
-                raise ValueError("text_features must be passed when feature_dim > 0")
-            x = Tensor.concatenate([x, Tensor(text_features)], axis=1)
-        return x
-
-    def forward(self, idx, text_features=None):
-        return self.classifier(self.encode(idx, text_features))
-
-    def _pool_state(self, x, idx):
-        np = get_array_module()
-        mask = (idx != 0)[:, :, None]
-        mask_t = Tensor(mask.astype(float))
-        summed = (x * mask_t).sum(axis=1)
-        counts = mask_t.sum(axis=1)
-        mean = summed / (counts + Tensor(1e-9))
-        neg_inf = Tensor(np.where(mask, 0.0, -1e9))
-        maximum = (x + neg_inf).max(axis=1)
-        return Tensor.concatenate([mean, maximum], axis=1)
+    def muon_parameters(self):
+        return [parameter for block in self.blocks for parameter in block.parameters()
+                if parameter.data.ndim == 2 and min(parameter.data.shape) > 1
+                and (not block.sparse or parameter is not block.ffn.router.W)]

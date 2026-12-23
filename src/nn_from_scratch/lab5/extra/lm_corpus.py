@@ -1,14 +1,5 @@
-"""Сборка корпуса, быстрый BPE и параллельное кодирование для LM-претрейна.
 
-Источники «матерного и не только» русского:
-  - data/raw/russian_comments_from_2ch_pikabu.csv (локальный датасет курса);
-  - ru-Wikipedia (API random pages) — энциклопедичный язык;
-  - Кинопоиск (blinoff/kinopoisk, HF) — разговорные кинообзоры.
 
-Каждый источник кэшируется отдельным txt с разделителями <eot>,
-BPE тренируется эффективным алгоритмом (heap + инкрементальные счётчики),
-кодирование корпуса — мультипроцессное (ByteLevelBPE из bpe.py).
-"""
 
 import argparse
 import json
@@ -25,6 +16,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from .bpe import ByteLevelBPE, GPT2_PAT
 from ..data import load_toxic_comments
@@ -42,18 +34,16 @@ WS_PATTERN = re.compile(r"\s+")
 
 
 def clean_doc(text: str, min_len: int = 40, max_len: int = 12000) -> str | None:
-    """Однострочный документ; None — выбросить."""
+
     text = WS_PATTERN.sub(" ", str(text).replace("\r\n", " ")).strip()
     if len(text) < min_len or len(text) > max_len:
         return None
-    # капчики-заглушки оцениваем по доле букв
+
     letters = [c for c in text if c.isalpha() or ("а" <= c.lower() <= "я")]
     if letters and sum(CYRILLIC_PATTERN.search(c) is not None for c in letters) == 0:
-        return None  # латиница/цифры без кириллицы не нужны
+        return None
     return text
 
-
-# ----------------------------- Википедия -----------------------------
 
 def _wiki_request(pageids_per_call: int = 20, timeout: int = 40,
                   retries: int = 6) -> list[dict]:
@@ -102,13 +92,13 @@ def _wiki_request(pageids_per_call: int = 20, timeout: int = 40,
     return docs
 
 
-_WIKI_MIN_INTERVAL = 3.0  # сек между запросами к API (глобально, для рейт-лимита)
+_WIKI_MIN_INTERVAL = 3.0
 _wiki_rate_lock = None
 _wiki_rate_last = 0.0
 
 
 def _wiki_rate_wait():
-    """Глобальный рейт-лимитер: не чаще одного запроса за _WIKI_MIN_INTERVAL."""
+
     global _wiki_rate_lock, _wiki_rate_last
     import threading
     if _wiki_rate_lock is None:
@@ -123,12 +113,8 @@ def _wiki_rate_wait():
 
 
 def fetch_wikipedia_ru(n_pages: int, out_path: Path, workers: int = 8) -> Path:
-    """Случайные статьи ru-Wikipedia через API (explaintext).
 
-    Отказы (HTTPError/URLError/таймаут после ретраев) не убивают фетч:
-    батч пропускается; при серии подряд фейлов фетч заканчивается досрочно,
-    partial-результат всегда сохраняется в out_path.
-    """
+
     calls = max(1, (n_pages + 19) // 20)
     import threading
     from concurrent.futures import ThreadPoolExecutor
@@ -144,10 +130,10 @@ def fetch_wikipedia_ru(n_pages: int, out_path: Path, workers: int = 8) -> Path:
     seen = set()
     docs = []
     consecutive_failures = 0
-    threads = max(2, min(workers, 6))  # Wikipedia API режет агрессивные пулы (429)
+    threads = max(2, min(workers, 6))
     done = 0
     while done < calls and consecutive_failures < max(20, calls // 3):
-        chunk = min(threads * 2, calls - done)  # короткие чанки: проще прерваться
+        chunk = min(threads * 2, calls - done)
         with ThreadPoolExecutor(max_workers=threads) as pool:
             for docs_batch, ok in pool.map(lambda _: _safe_request(), range(chunk)):
                 done += 1
@@ -173,7 +159,7 @@ def fetch_wikipedia_ru(n_pages: int, out_path: Path, workers: int = 8) -> Path:
 
 
 def _wiki_doc_from_extract(title: str, extract: str, body_min: int = 400) -> str | None:
-    """Единый фильтр wiki-текста: секционные заголовки, пробелы, кириллица."""
+
     body = "\n".join(
         line for line in extract.splitlines()
         if not line.startswith("==")
@@ -190,11 +176,8 @@ def _wiki_doc_from_extract(title: str, extract: str, body_min: int = 400) -> str
 
 
 def fetch_wikipedia_hf(out_path: Path, max_docs: int = 30000) -> Path:
-    """ru-Wikipedia из готового датасета wikimedia/wikipedia (HF), streaming.
 
-    Готовый датасет вместо API-сэмплера: без рейт-лимитов, стабильный состав,
-    объём ограничен только max_docs (после фильтра кириллицы/длины).
-    """
+
     from datasets import load_dataset
 
     ds = load_dataset(
@@ -224,8 +207,6 @@ def fetch_wikipedia_hf(out_path: Path, max_docs: int = 30000) -> Path:
           flush=True)
     return out_path
 
-
-# ----------------------------- Кинопоиск -----------------------------
 
 def fetch_kinopoisk(out_path: Path, max_reviews: int = 40000, max_len: int = 1200,
                     raw_cache: Path | None = None) -> Path:
@@ -263,44 +244,48 @@ def fetch_kinopoisk(out_path: Path, max_reviews: int = 40000, max_len: int = 120
     return out_path
 
 
-# ----------------------------- 2ch/Пикабу -----------------------------
-
 def build_comments_corpus(csv_path: Path, out_path: Path,
-                          only_label: int | None = None) -> Path:
-    """Все комментарии (или only_label 0/1 — класс для файнтюна)."""
+                          only_label: int | None = None,
+                          toxic_repeat: int = 1) -> Path:
+
+
     data = load_toxic_comments(csv_path)
-    texts = data["text"].astype(str).tolist()
     if only_label is not None:
-        texts = data.loc[data["label"] == only_label, "text"].astype(str).tolist()
+        data = data.loc[data["label"] == only_label]
+    if toxic_repeat > 1:
+        toxic = data.loc[data["label"] == 1]
+        data = pd.concat(
+            [data] + [toxic] * (toxic_repeat - 1), ignore_index=True
+        )
+    texts = data["text"].astype(str).tolist()
+    labels = data["label"].tolist()
     docs = []
     seen = set()
-    for raw in texts:
+    toxic_docs = 0
+    for raw, label in zip(texts, labels):
         doc = clean_doc(raw, min_len=20, max_len=2500)
         if doc is None:
             continue
-        key = doc[:70]
-        if key in seen:
+
+        base = f"{len(docs)}|{doc[:70]}"
+        if base in seen:
             continue
-        seen.add(key)
+        seen.add(base)
         docs.append(doc)
+        toxic_docs += int(label == 1)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(f"\n{EOT}\n".join(docs))
-    print(f"{out_path.name}: {len(docs)} документов", flush=True)
+    print(f"{out_path.name}: {len(docs)} документов "
+          f"(токсичных реплик: {toxic_docs})", flush=True)
     return out_path
 
-
-# ----------------------------- быстрый BPE -----------------------------
 
 def train_fast_bpe(text: str, vocab_size: int = 8192,
                    min_frequency: int = 2,
                    special_tokens: tuple[str, ...] = SPECIAL_TOKENS) -> ByteLevelBPE:
-    """Эффективный BPE-тренер для ByteLevelBPE.
 
-    Идеи: уникальные слова + частоты; счётчики пар за O(1) через
-    инкрементальные обновления; выбор пары из heap с ленивой инвалидацией.
-    Порядок пар детерминирован (count, затем сам кортеж id).
-    """
+
     import heapq
     import itertools
 
@@ -334,7 +319,7 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
         neg_count, pair = heapq.heappop(heap)
         count = pair_counts.get(pair)
         if count is None or count <= 0 or -neg_count != count:
-            continue  # устаревшая запись из heap
+            continue
         merges.append(pair)
         new_id = 256 + len(merges) - 1
 
@@ -343,10 +328,10 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
         for word_idx in affected:
             word = words[word_idx]
             freq = int(freqs[word_idx])
-            old_pairs = set(word_pairs(word))
-            # старые пары выводим из счётчиков
-            for p in old_pairs:
-                pair_counts[p] -= freq
+            old_pairs = Counter(word_pairs(word))
+
+            for p, occurrences in old_pairs.items():
+                pair_counts[p] -= freq * occurrences
                 changed.add(p)
             merged = []
             i = 0
@@ -363,18 +348,19 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
                     i += 1
             new_word = tuple(merged)
             words[word_idx] = new_word
-            for p in set(word_pairs(new_word)):
-                pair_counts[p] += freq
+            new_pairs = Counter(word_pairs(new_word))
+            for p, occurrences in new_pairs.items():
+                pair_counts[p] += freq * occurrences
                 changed.add(p)
-            # обновляем индекс принадлежности
-            for p in old_pairs - set(word_pairs(new_word)):
+
+            for p in old_pairs.keys() - new_pairs.keys():
                 bucket = pair_to_words.get(p)
                 if bucket is not None:
                     bucket.discard(word_idx)
-            for p in set(word_pairs(new_word)):
+            for p in new_pairs:
                 pair_to_words.setdefault(p, set()).add(word_idx)
         del pair_counts[pair]
-        # заново в heap только изменённые пары
+
         for p in changed:
             resupply(p)
 
@@ -388,8 +374,6 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
     bpe._register_special_tokens()
     return bpe
 
-
-# ----------------------------- кодирование -----------------------------
 
 _BPE_CACHE: dict[int, ByteLevelBPE] = {}
 
@@ -405,7 +389,7 @@ def _encode_shard(args):
 
 
 def corpus_docs(paths: list[Path], weights: list[int] | None = None) -> list[str]:
-    """Документы из txt-файлов (разделитель <eot>), с повторением по весам."""
+
     if weights is None:
         weights = [1] * len(paths)
     docs: list[str] = []
@@ -429,10 +413,10 @@ def encode_corpus(
     shards: int = 64,
     seed: int = 42,
 ) -> np.ndarray:
-    """Параллельное кодирование; перемешанные документы, кап по токенам."""
+
     order = np.arange(len(docs))
     np.random.default_rng(seed).shuffle(order)
-    # Верхний прикидочный кап: сырые символы ~ байты
+
     approx_limit = max_tokens * 3
     keys = []
     for idx in order:
@@ -458,7 +442,7 @@ def encode_corpus(
     return stream
 
 
-def main():  # отдельные шаги сборки можно звать руками
+def main():
     parser = argparse.ArgumentParser(description="Собрать LM-корпус")
     parser.add_argument("--out-dir", type=Path, default=Path("data/lm_corpus"))
     parser.add_argument("--csv", type=Path,

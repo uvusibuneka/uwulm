@@ -4,7 +4,7 @@ import numpy as np
 
 from ..core.autograd import Tensor
 from ..core.backend import get_array_module
-from ..core.layers import Linear, Module
+from ..core.layers import Linear, Module, Sigmoid
 
 
 class PositionalEncoding(Module):
@@ -38,8 +38,8 @@ class RoPE:
         inv_freq = base ** (-i / d_head)
         self.inv_freq = inv_freq
         angles = np.arange(max_len)[:, None] * inv_freq[None, :]
-        self._cos = np.cos(angles)
-        self._sin = np.sin(angles)
+        self._cos = np.cos(angles).astype(np.float32)
+        self._sin = np.sin(angles).astype(np.float32)
 
     def _get_cos_sin(self, positions):
         if positions is None:
@@ -99,8 +99,8 @@ class GELU(Module):
 class LayerNorm(Module):
     def __init__(self, d_model, eps=1e-5):
         self.eps = eps
-        self.gamma = Tensor(np.ones(d_model))
-        self.beta = Tensor(np.zeros(d_model))
+        self.gamma = Tensor(get_array_module().ones(d_model, dtype=np.float32))
+        self.beta = Tensor(get_array_module().zeros(d_model, dtype=np.float32))
 
     def forward(self, x):
         mean = x.mean(axis=-1, keepdims=True)
@@ -108,6 +108,31 @@ class LayerNorm(Module):
         var = (xc * xc).mean(axis=-1, keepdims=True)
         std = (var + Tensor(self.eps)) ** 0.5
         return xc / std * self.gamma + self.beta
+
+
+class RMSNorm(Module):
+    def __init__(self, d_model, eps=1e-6):
+        self.eps = eps
+        self.gamma = Tensor(get_array_module().ones(d_model, dtype=np.float32))
+
+    def forward(self, x):
+        return x * self.gamma / ((x * x).mean(axis=-1, keepdims=True) + Tensor(self.eps)) ** 0.5
+
+
+class SiLU(Module):
+    def forward(self, x):
+        return x * Sigmoid(x.data.shape[-1])(x)
+
+
+class SwiGLU(Module):
+    def __init__(self, d_model, d_ff):
+        self.act = SiLU()
+        self.gate = Linear(d_model, d_ff, bias=False)
+        self.up = Linear(d_model, d_ff, bias=False)
+        self.down = Linear(d_ff, d_model, bias=False)
+
+    def forward(self, x):
+        return self.down(self.act(self.gate(x)) * self.up(x))
 
 
 class SoftMax(Module):
@@ -126,18 +151,18 @@ class Dropout(Module):
         np = get_array_module()
         if not self.training or self.p == 0:
             return x
-        mask = (np.random.rand(*x.data.shape) > self.p) / (1 - self.p)
+        mask = ((np.random.rand(*x.data.shape) > self.p) / (1 - self.p)).astype(np.float32)
         return x * Tensor(mask)
 
 
 class FFN(Module):
+
+
     def __init__(self, d_model, d_ff):
-        self.fc1 = Linear(d_model, d_ff)
-        self.act = GELU()
-        self.fc2 = Linear(d_ff, d_model)
+        self.gated = SwiGLU(d_model, d_ff)
 
     def forward(self, x):
-        return self.fc2(self.act(self.fc1(x)))
+        return self.gated(x)
 
 
 class MultiheadAttention(Module):
@@ -154,7 +179,7 @@ class MultiheadAttention(Module):
         self.softmax = SoftMax()
         self.rope = RoPE(self.d_head, base=rope_base, max_len=max_len) if use_rope else None
 
-    def forward(self, x, causal=False, positions=None):
+    def forward(self, x, causal=False, positions=None, padding_mask=None):
         np = get_array_module()
         B, T, D = x.data.shape
         H = self.n_heads
@@ -174,6 +199,9 @@ class MultiheadAttention(Module):
         if causal:
             mask = np.triu(np.ones((T, T)), k=1).astype(bool)
             scores = scores.masked_fill(mask[None, None, :, :], -1e9)
+
+        if padding_mask is not None:
+            scores = scores.masked_fill(padding_mask[:, None, None, :], -1e9)
 
         attn = self.softmax(scores)
         out = attn @ V
@@ -237,9 +265,9 @@ class TransformerBlock(Module):
             dropout=Dropout(dropout),
         )
 
-    def forward(self, x, positions=None):
+    def forward(self, x, positions=None, padding_mask=None):
         h = self.attn_norm(x)
-        h = self.attn_layer(h, causal=self.causal, positions=positions)
+        h = self.attn_layer(h, causal=self.causal, positions=positions, padding_mask=padding_mask)
         h = self.attn_dropout(h)
         x = x + h
         x = self.ffn(x)
@@ -249,7 +277,7 @@ class TransformerBlock(Module):
 class TokenEmbedding(Module):
     def __init__(self, vocab_size, d_model):
         np = get_array_module()
-        weights = np.random.normal(0.0, 1.0 / np.sqrt(d_model), size=(vocab_size, d_model))
+        weights = np.random.normal(0.0, 1.0 / np.sqrt(d_model), size=(vocab_size, d_model)).astype(np.float32)
         weights[0] = 0.0
         self.W = Tensor(weights)
 

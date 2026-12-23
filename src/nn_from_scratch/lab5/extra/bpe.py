@@ -10,7 +10,7 @@ try:
     )
 except ImportError:
     GPT2_PAT = re.compile(
-        r"'(?:[sdmt]|ll|ve|re)| ?[A-Za-z]+| ?[0-9]+| ?[^\sA-Za-z0-9]+|\s+(?!\S)|\s+"
+        r"'(?:[sdmt]|ll|ve|re)| ?[^\W\d_]+| ?\d+| ?[^\s\w]+|_+|\s+(?!\S)|\s+"
     )
 
 
@@ -160,4 +160,3 @@ class ByteLevelBPE:
 
     def __repr__(self):
         return f"ByteLevelBPE(vocab={self.actual_vocab_size}, merges={len(self.merges)})"
-    
