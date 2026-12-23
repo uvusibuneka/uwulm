@@ -11,6 +11,8 @@ dependencies = [
     "tqdm",
     "pandas",
     "scikit-learn",
+    "mlflow>=3.0,<4",
+    "regex",
     "matplotlib (>=3.11.2,<4.0.0)",
     "plotly (>=7.1.0,<8.0.0)"
 ]
@@ -34,11 +36,9 @@ lab_2 = "nn_from_scratch.lab2.train:main"
 lab_3 = "nn_from_scratch.lab3.visualize:main"
 lab_3_cv = "nn_from_scratch.lab3.cv:main"
 lab_3_recurrent = "nn_from_scratch.lab3.train:main"
+lab_4 = "nn_from_scratch.lab4.train:main"
 lab_5 = "nn_from_scratch.lab5.train:main"
-lab_5_analyze = "nn_from_scratch.lab5.extra.analyze:main"
-lab_5_ensemble = "nn_from_scratch.lab5.extra.ensemble:main"
-lab_5_hpo = "nn_from_scratch.lab5.extra.hpo:main"
-lab_5_landscape = "nn_from_scratch.lab5.extra.landscape:main"
+lab_6 = "nn_from_scratch.lab6.train:main"
 lab_1_dataset = "nn_from_scratch.lab1.train:main"
 lab_2_dataset = "nn_from_scratch.lab2.train:main"
 lab_3_dataset = "nn_from_scratch.lab3.visualize:main"
