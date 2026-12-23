@@ -373,4 +373,3 @@ def energy_within_threshold_curve(prediction, target, thresholds=None):
         thresholds = np.linspace(0.0, 0.30, 121)
     errors = np.abs(prediction - target)
     return np.asarray(thresholds), np.asarray([np.mean(errors < t) for t in thresholds])
-

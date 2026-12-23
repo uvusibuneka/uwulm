@@ -473,4 +473,3 @@ class CrystalGNN:
 
         self.edge_weight.grad += d_edge.T @ cache["edge_input"]
         self.edge_bias.grad += d_edge.sum(axis=0)
-

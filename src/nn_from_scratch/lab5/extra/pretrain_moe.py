@@ -1,6 +1,3 @@
-
-
-
 import argparse
 import csv
 import gc
@@ -139,14 +136,10 @@ def parse_args():
                         help="имя эксперимента MLflow")
     parser.add_argument("--run-name", default=None,
                         help="имя run в MLflow (по умолчанию — дата+шаги)")
-    parser.add_argument("--no-mlflow", action="store_true",
-                        help="отключить логирование в MLflow")
     return parser.parse_args()
 
 
 def make_logger(args) -> MlflowLogger:
-    if args.no_mlflow:
-        return MlflowLogger("disabled")
     run_name = args.run_name or f"pretrain-{args.steps}-steps-d{args.d_model}"
     description = (
         f"Претрейн MoEGPT: d_model={args.d_model}, слоёв={args.n_layers}, "
@@ -467,7 +460,7 @@ def main() -> int:
                 if shape not in shape_index:
                     shape_index[shape] = []
                 shape_index[shape].append(i)
-            
+
 
             loaded = 0
             used_ckpt = set()
@@ -483,7 +476,7 @@ def main() -> int:
                         loaded += 1
                         used_ckpt.add(j)
                         break
-            
+
             print(f"возобновление: загружено {loaded}/{len(params)} "
                   f"параметров из {args.resume_weights}", flush=True)
 

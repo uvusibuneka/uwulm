@@ -1,6 +1,3 @@
-
-
-
 import argparse
 import csv
 import json
@@ -64,8 +61,6 @@ def parse_args():
                         help="имя эксперимента MLflow")
     parser.add_argument("--run-name", default=None,
                         help="имя run в MLflow")
-    parser.add_argument("--no-mlflow", action="store_true",
-                        help="отключить логирование в MLflow")
     return parser.parse_args()
 
 
@@ -237,8 +232,6 @@ def save_model(clf: PooledClassifier, path: Path, config: dict,
 
 
 def make_logger(args, config: dict) -> MlflowLogger:
-    if args.no_mlflow:
-        return MlflowLogger("disabled")
     run_name = args.run_name or f"clf-{config.get('architecture', 'nano')}-{args.steps}-steps"
     description = (
         f"Классификатор токсичности: база={args.base}, "
