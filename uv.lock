@@ -1041,7 +1041,6 @@ dependencies = [
     { name = "plotly" },
     { name = "regex" },
     { name = "scikit-learn" },
-    { name = "torch" },
     { name = "tqdm" },
 ]
 
@@ -1050,6 +1049,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "torch" },
 ]
 
 [package.metadata]
@@ -1062,7 +1062,6 @@ requires-dist = [
     { name = "plotly", specifier = ">=7.1.0,<8.0.0" },
     { name = "regex" },
     { name = "scikit-learn" },
-    { name = "torch" },
     { name = "tqdm" },
 ]
 
@@ -1071,6 +1070,7 @@ dev = [
     { name = "mypy", specifier = ">=1.0" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "ruff", specifier = ">=0.12" },
+    { name = "torch" },
 ]
 
 [[package]]

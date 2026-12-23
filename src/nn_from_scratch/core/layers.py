@@ -1,30 +1,7 @@
 from abc import ABC, abstractmethod
 
-import numpy as np
-
 from .autograd import Tensor
 from .backend import get_array_module
-
-
-class Parameter:
-    def __init__(self, data: np.ndarray):
-        self.data = data
-        self.grad = np.zeros_like(data, dtype=float)
-
-    def zero_grad(self):
-        self.grad.fill(0)
-
-class Optimizer(ABC):
-    def __init__(self, params):
-        self.params = list(params)
-
-    @abstractmethod
-    def step(self) -> None:
-        pass
-
-    def zero_grad(self) -> None:
-        for p in self.params:
-            p.grad.fill(0)
 
 
 class Module(ABC):
