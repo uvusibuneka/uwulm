@@ -5,6 +5,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .venv/
+mlruns/
+outputs/
+data/raw/*-ubyte.gz
 
 # experiment artifacts: keep only README plots (*.png under plots/)
 *.npz

@@ -1,7 +1,10 @@
+import heapq
 import itertools
 import json
 import re
 from collections import Counter
+
+import numpy as np
 
 try:
     import regex
@@ -160,3 +163,92 @@ class ByteLevelBPE:
 
     def __repr__(self):
         return f"ByteLevelBPE(vocab={self.actual_vocab_size}, merges={len(self.merges)})"
+
+
+def train_fast_bpe(text: str, vocab_size: int = 8192,
+                   min_frequency: int = 2,
+                   special_tokens: tuple[str, ...] = ()) -> ByteLevelBPE:
+    chunk_counts = Counter(GPT2_PAT.findall(text))
+    words = [tuple(chunk.encode("utf-8")) for chunk in chunk_counts]
+    freqs = np.array(list(chunk_counts.values()), dtype=np.int64)
+
+    pair_counts: Counter = Counter()
+    pair_to_words: dict[tuple[int, int], set[int]] = {}
+
+    def word_pairs(word):
+        return itertools.pairwise(word)
+
+    for idx, word in enumerate(words):
+        for pair in word_pairs(word):
+            pair_counts[pair] += int(freqs[idx])
+            pair_to_words.setdefault(pair, set()).add(idx)
+
+    def resupply(pair):
+        count = pair_counts.get(pair)
+        if count and count >= min_frequency:
+            heapq.heappush(heap, (-count, pair))
+
+    heap: list[tuple[int, tuple[int, int]]] = []
+    for pair in pair_counts:
+        resupply(pair)
+
+    merges: list[tuple[int, int]] = []
+    n_merges = max(0, vocab_size - 256)
+    while len(merges) < n_merges and heap:
+        neg_count, pair = heapq.heappop(heap)
+        count = pair_counts.get(pair)
+        if count is None or count <= 0 or -neg_count != count:
+            continue
+        merges.append(pair)
+        new_id = 256 + len(merges) - 1
+
+        affected = pair_to_words.pop(pair, set())
+        changed: set[tuple[int, int]] = set()
+        for word_idx in affected:
+            word = words[word_idx]
+            freq = int(freqs[word_idx])
+            old_pairs = Counter(word_pairs(word))
+
+            for p, occurrences in old_pairs.items():
+                pair_counts[p] -= freq * occurrences
+                changed.add(p)
+            merged = []
+            i = 0
+            while i < len(word):
+                if (
+                    i < len(word) - 1
+                    and word[i] == pair[0]
+                    and word[i + 1] == pair[1]
+                ):
+                    merged.append(new_id)
+                    i += 2
+                else:
+                    merged.append(word[i])
+                    i += 1
+            new_word = tuple(merged)
+            words[word_idx] = new_word
+            new_pairs = Counter(word_pairs(new_word))
+            for p, occurrences in new_pairs.items():
+                pair_counts[p] += freq * occurrences
+                changed.add(p)
+
+            for p in old_pairs.keys() - new_pairs.keys():
+                bucket = pair_to_words.get(p)
+                if bucket is not None:
+                    bucket.discard(word_idx)
+            for p in new_pairs:
+                pair_to_words.setdefault(p, set()).add(word_idx)
+        del pair_counts[pair]
+
+        for p in changed:
+            resupply(p)
+
+    bpe = ByteLevelBPE(vocab_size=vocab_size, min_frequency=min_frequency,
+                       special_tokens=list(special_tokens))
+    for i, pair in enumerate(merges):
+        new_id = 256 + i
+        bpe.merges[pair] = new_id
+        bpe.ranks[new_id] = i
+        bpe.vocab[new_id] = bpe.vocab[pair[0]] + bpe.vocab[pair[1]]
+    bpe._register_special_tokens()
+    return bpe

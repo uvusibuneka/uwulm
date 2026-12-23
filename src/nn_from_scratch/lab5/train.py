@@ -19,7 +19,7 @@ from ..core.autograd import CrossEntropyLoss, Tensor
 from ..core.backend import get_array_module, set_array_backend, to_numpy
 from ..core.optimizers import AdamW, Muon
 from .data import deduplicate_toxic_comments, load_toxic_comments, normalize_text
-from .extra.lm_corpus import train_fast_bpe
+from .bpe import train_fast_bpe
 from .model import ToxicTransformer
 
 
