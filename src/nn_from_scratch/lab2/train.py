@@ -10,471 +10,192 @@ from sklearn.model_selection import train_test_split
 
 from ..core.autograd import CrossEntropyLoss, Tensor
 from ..core.datasets import DataLoader
-from ..core.metrics import (
-    MulticlassConfusionMatrix,
-    MulticlassReport,
-    MulticlassROC,
-)
+from ..core.metrics import MulticlassConfusionMatrix, MulticlassReport, MulticlassROC
 from ..core.optimizers import SGD
 from .data import MNISTDataset, load_mnist
 from .model import MNISTModel
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Train a CNN classifier on MNIST.")
-    parser.add_argument("--data-dir", type=Path, default=Path("data/raw"))
-    parser.add_argument("--epochs", type=int, default=30)
-    parser.add_argument("--batch-size", type=int, default=100)
-    parser.add_argument("--lr", type=float, default=0.05)
-    parser.add_argument("--target-loss", type=float, default=1e-4)
-    parser.add_argument("--patience", type=int, default=5)
-    parser.add_argument("--output-dir", type=Path, default=Path("plots"))
-    parser.add_argument("--tsne-max-points", type=int, default=3000)
-    parser.add_argument("--tsne-perplexity", type=float, default=30.0)
-    parser.add_argument("--seed", type=int, default=42)
+    parser = argparse.ArgumentParser(description='Train a CNN classifier on MNIST.')
+    parser.add_argument('--data-dir', type=Path, default=Path('data/raw'))
+    parser.add_argument('--output-dir', type=Path, default=Path('plots'))
+    parser.add_argument('--epochs', type=int, default=30)
+    parser.add_argument('--batch-size', type=int, default=100)
+    parser.add_argument('--lr', type=float, default=0.05)
+    parser.add_argument('--target-loss', type=float, default=1e-4)
+    parser.add_argument('--patience', type=int, default=5)
+    parser.add_argument('--tsne-max-points', type=int, default=3000)
+    parser.add_argument('--tsne-perplexity', type=float, default=30.0)
+    parser.add_argument('--seed', type=int, default=42)
     return parser.parse_args()
 
 
-
-
-def evaluate(model, dataloader, n_classes=10):
-    cm_metric = MulticlassConfusionMatrix(n_classes=n_classes)
-    report_metric = MulticlassReport(n_classes=n_classes)
-    roc_metric = MulticlassROC(n_classes=n_classes)
-
+def epoch_loss(model, dataloader, criterion, optimizer=None):
+    total = 0.0
     for x, targets in dataloader:
-        logits = model.forward(Tensor(data=x))
-        cm_metric.update(logits, targets)
-        report_metric.update(logits, targets)
-        roc_metric.update(logits, targets)
-
-    report = report_metric.compute()
-    return {
-        "accuracy": report["accuracy"],
-        "precision_macro": report["precision_macro"],
-        "recall_macro": report["recall_macro"],
-        "f1_macro": report["f1_macro"],
-        "precision_weighted": report["precision_weighted"],
-        "recall_weighted": report["recall_weighted"],
-        "f1_weighted": report["f1_weighted"],
-        "per_class_f1": report["per_class_f1"],
-        "confusion_matrix": cm_metric.cm.copy(),
-        "roc": roc_metric.compute(),
-        "_cm_metric": cm_metric,
-        "_report_metric": report_metric,
-        "_roc_metric": roc_metric,
-    }
+        if optimizer is not None:
+            optimizer.zero_grad()
+        loss = criterion(model(Tensor(x)), targets)
+        if optimizer is not None:
+            loss.backward()
+            optimizer.step()
+        total += float(loss.data) * len(targets)
+    return total / len(dataloader.dataset)
 
 
-def mean_loss(model, dataloader, loss_fn):
-    total_loss = 0.0
-    total_samples = 0
+def evaluate(model, dataloader, output_dir):
+    report = MulticlassReport()
+    roc = MulticlassROC()
+    predictions = []
     for x, targets in dataloader:
-        logits = model.forward(Tensor(data=x))
-        loss = loss_fn.forward(logits=logits, target=targets)
-        batch_size = len(targets)
-        total_loss += float(loss.data) * batch_size
-        total_samples += batch_size
-    return total_loss / total_samples if total_samples else 0.0
+        logits = model(Tensor(x))
+        report.update(logits, targets)
+        roc.update(logits, targets)
+        predictions.append(logits.data.argmax(axis=1))
+    cm = MulticlassConfusionMatrix()
+    cm.cm = report.cm.copy()
+    cm.plot(output_dir / 'confusion_matrix.png')
+    curve = roc.compute()
+    fig, ax = plt.subplots(figsize=(7, 6))
+    for c, (fpr, tpr, auc) in enumerate(zip(curve['fpr'], curve['tpr'], curve['auc_per_class'])):
+        ax.plot(fpr, tpr, label=f'class {c} (AUC={auc:.3f})')
+    ax.plot([0, 1], [0, 1], linestyle='--', color='gray')
+    ax.set(xlabel='False Positive Rate', ylabel='True Positive Rate',
+           title=f"ROC one-vs-rest (macro AUC={curve['auc_macro']:.4f})")
+    ax.legend(loc='lower right', fontsize=8)
+    ax.grid(alpha=0.3)
+    fig.savefig(output_dir / 'roc_curve.png', bbox_inches='tight')
+    plt.close(fig)
+    metrics = report.compute()
+    metrics.update(auc_macro=curve['auc_macro'], auc_per_class=curve['auc_per_class'],
+                   confusion_matrix=cm.cm.tolist())
+    return metrics, np.concatenate(predictions)
 
 
-def plot_loss_curves(train_losses, val_losses, output_path):
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    epochs = np.arange(1, len(train_losses) + 1)
-    plt.figure(figsize=(7, 5))
-    plt.plot(epochs, train_losses, marker="o", label="Train loss")
-    plt.plot(epochs, val_losses, marker="o", label="Validation loss")
-    plt.xlabel("Epoch")
-    plt.ylabel("Loss")
-    plt.title("CNN MNIST Loss")
-    plt.grid(alpha=0.3)
-    plt.legend()
-    plt.savefig(output_path, bbox_inches="tight")
-    plt.close()
-
-
-def save_parameters(model, output_path):
-    arrays = {f"param_{i}": p.data for i, p in enumerate(model.parameters())}
-    np.savez(output_path, **arrays)
-
-
-def save_training_log(train_losses, val_losses, output_path):
-    log = pd.DataFrame({
-        "epoch": np.arange(1, len(train_losses) + 1),
-        "train_loss": train_losses,
-        "val_loss": val_losses,
-    })
-    log.to_csv(output_path, index=False)
-
-
-def save_metrics(metrics, output_path):
-    payload = {
-        "accuracy": metrics["accuracy"],
-        "precision_macro": metrics["precision_macro"],
-        "recall_macro": metrics["recall_macro"],
-        "f1_macro": metrics["f1_macro"],
-        "precision_weighted": metrics["precision_weighted"],
-        "recall_weighted": metrics["recall_weighted"],
-        "f1_weighted": metrics["f1_weighted"],
-        "auc_macro": metrics["roc"]["auc_macro"],
-        "per_class_f1": metrics["per_class_f1"],
-        "confusion_matrix": metrics["confusion_matrix"].tolist(),
-    }
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-
-def _pairwise_distances(X: np.ndarray) -> np.ndarray:
-    sq = np.sum(X ** 2, axis=1)
-    dist = sq[:, None] + sq[None, :] - 2.0 * (X @ X.T)
-    np.maximum(dist, 0.0, out=dist)
-    return dist
-
-
-def _hbeta(D_row: np.ndarray, beta: float):
-    finite_mask = np.isfinite(D_row)
-    distances = D_row[finite_mask]
-    P_finite = np.exp(-distances * beta)
-    P = np.zeros_like(D_row, dtype=np.float64)
-    P_sum = np.sum(P_finite)
-    if P_sum == 0.0:
-        P_sum = 1e-12
-    H = np.log(P_sum) + beta * np.sum(distances * P_finite) / P_sum
-    P[finite_mask] = P_finite / P_sum
-    return H, P
-
-
-def _binary_search_perplexity(distances, perplexity, tol=1e-5, max_iter=50):
-    n = distances.shape[0]
-    target = np.log(perplexity)
-    P = np.zeros((n, n), dtype=np.float64)
-
-    for i in range(n):
-        beta_min, beta_max = -np.inf, np.inf
-        beta = 1.0
-        D_row = distances[i].copy()
-        D_row[i] = np.inf
-
-        for _ in range(max_iter):
-            H, this_P = _hbeta(D_row, beta)
-            diff = H - target
-            if abs(diff) < tol:
-                break
-            if diff > 0:
-                beta_min = beta
-                beta = beta * 2.0 if np.isinf(beta_max) else 0.5 * (beta + beta_max)
-            else:
-                beta_max = beta
-                beta = beta * 0.5 if np.isinf(beta_min) else 0.5 * (beta + beta_min)
-
-        P[i] = this_P
-    return P
-
-
-def tsne(
-    X,
-    n_components=3,
-    perplexity=30.0,
-    learning_rate=200.0,
-    n_iter=1000,
-    early_exaggeration=12.0,
-    early_exaggeration_iter=250,
-    momentum=0.8,
-    final_momentum=0.8,
-    min_gain=0.01,
-    seed=42,
-):
-    X = np.asarray(X, dtype=np.float64)
-    n = X.shape[0]
-
+def tsne(x, perplexity):
+    n = len(x)
     if perplexity >= n:
         perplexity = max(2.0, n / 3.0)
+    squares = (x ** 2).sum(axis=1)
+    distances = np.maximum(squares[:, None] + squares[None, :] - 2 * (x @ x.T), 0)
+    probabilities = np.zeros((n, n))
+    for i, row in enumerate(distances):
+        mask = np.arange(n) != i
+        d = row[mask]
+        lower, upper, beta = 0.0, np.inf, 1.0
+        for _ in range(50):
+            p = np.exp(-d * beta)
+            total = p.sum() or 1e-12
+            entropy = np.log(total) + beta * np.sum(d * p) / total
+            diff = entropy - np.log(perplexity)
+            if abs(diff) < 1e-5:
+                break
+            if diff > 0:
+                lower = beta
+                beta = beta * 2 if np.isinf(upper) else (beta + upper) / 2
+            else:
+                upper = beta
+                beta = (beta + lower) / 2
+        probabilities[i, mask] = p / total
+    p = np.maximum((probabilities + probabilities.T) / (2 * n), 1e-12)
 
-    rng = np.random.default_rng(seed) if seed is not None else np.random.default_rng()
+    y = np.random.default_rng(42).normal(0, 1e-4, size=(n, 3))
+    velocity = np.zeros_like(y)
+    gains = np.ones_like(y)
+    for iteration in range(1000):
+        squares = (y ** 2).sum(axis=1)
+        numer = 1 / (1 + squares[:, None] + squares[None, :] - 2 * (y @ y.T))
+        np.fill_diagonal(numer, 0)
+        q = np.maximum(numer / numer.sum(), 1e-12)
+        pq = (p - q) * numer
+        if iteration < 250:
+            pq *= 12
+        gradient = 4 * (pq.sum(axis=1, keepdims=True) * y - pq @ y)
+        gains = np.maximum(np.where(np.sign(gradient) != np.sign(velocity), gains + 0.2, gains * 0.8), 0.01)
+        velocity = 0.8 * velocity - 200 * gains * gradient
+        y += velocity
+        y -= y.mean(axis=0, keepdims=True)
+    return y
 
-    distances = _pairwise_distances(X)
-    P = _binary_search_perplexity(distances, perplexity)
-    P = (P + P.T) / (2.0 * n)
-    np.maximum(P, 1e-12, out=P)
 
-    Y = rng.normal(0.0, 1e-4, size=(n, n_components))
-    iY = np.zeros_like(Y)
-    gains = np.ones_like(Y)
-
-    for it in range(n_iter):
-        sum_Y = np.sum(Y ** 2, axis=1)
-        num = 1.0 / (1.0 + sum_Y[:, None] + sum_Y[None, :] - 2.0 * (Y @ Y.T))
-        np.fill_diagonal(num, 0.0)
-        Q = num / np.sum(num)
-        np.maximum(Q, 1e-12, out=Q)
-
-        PQ = (P - Q) * num
-        if it < early_exaggeration_iter:
-            PQ = PQ * early_exaggeration
-
-        dY = 4.0 * (np.sum(PQ, axis=1, keepdims=True) * Y - PQ @ Y)
-
-        gains = np.where(np.sign(dY) != np.sign(iY), gains + 0.2, gains * 0.8)
-        gains = np.maximum(gains, min_gain)
-
-        mom = momentum if it < early_exaggeration_iter else final_momentum
-        iY = mom * iY - learning_rate * gains * dY
-        Y = Y + iY
-        Y = Y - Y.mean(axis=0, keepdims=True)
-
-    return Y
-
-def plot_tsne_3d(embeddings, labels, output_path, perplexity=30.0,
-                 max_points=3000, errors_mask=None, predictions=None,
-                 title="t-SNE 3D (MNIST input image embeddings)"):
-    embeddings = np.asarray(embeddings, dtype=np.float64)
-    labels = np.asarray(labels)
-    predictions = None if predictions is None else np.asarray(predictions)
-
-    if len(embeddings) > max_points:
-        rng = np.random.default_rng(42)
-        idx = rng.choice(len(embeddings), size=max_points, replace=False)
-        embeddings = embeddings[idx]
-        labels = labels[idx]
-        if errors_mask is not None:
-            errors_mask = np.asarray(errors_mask)[idx]
-        if predictions is not None:
-            predictions = predictions[idx]
-
-    Y = tsne(embeddings, n_components=3, perplexity=perplexity)
-
+def plot_tsne(images, labels, predictions, output_dir, max_points, perplexity):
+    indices = np.arange(len(images))
+    if len(images) > max_points:
+        indices = np.random.default_rng(42).choice(len(images), max_points, replace=False)
+    y = tsne(np.asarray(images, dtype=np.float64)[indices], perplexity)
+    targets, preds = labels[indices], predictions[indices]
+    errors = targets != preds
     fig = go.Figure()
-    for cls in np.unique(labels):
-        mask = labels == cls
-        customdata = None
-        hovertemplate = "true=%{text}<extra></extra>"
-        if predictions is not None:
-            customdata = predictions[mask]
-            hovertemplate = "true=%{text}<br>pred=%{customdata}<extra></extra>"
-
-        fig.add_trace(
-            go.Scatter3d(
-                x=Y[mask, 0], y=Y[mask, 1], z=Y[mask, 2],
-                mode="markers",
-                marker={"size": 3, "opacity": 0.6},
-                name=f"digit {int(cls)}",
-                text=labels[mask],
-                customdata=customdata,
-                hovertemplate=hovertemplate,
-            )
-        )
-
-    if errors_mask is not None and errors_mask.any():
-        error_text = [f"true={t}, pred={p}" for t, p in zip(labels[errors_mask], predictions[errors_mask])] if predictions is not None else None
-        fig.add_trace(
-            go.Scatter3d(
-                x=Y[errors_mask, 0], y=Y[errors_mask, 1], z=Y[errors_mask, 2],
-                mode="markers",
-                marker={"size": 4, "color": "black", "symbol": "x", "opacity": 0.9},
-                name="misclassified",
-                text=error_text,
-                hovertemplate="%{text}<extra>misclassified</extra>" if error_text is not None else None,
-            )
-        )
-
-    fig.update_layout(
-        title=title,
-        scene={
-            "xaxis_title": "t-SNE 1",
-            "yaxis_title": "t-SNE 2",
-            "zaxis_title": "t-SNE 3",
-        },
-        margin={"l": 0, "r": 0, "b": 0, "t": 40},
-    )
-    fig.write_html(output_path)
-    return fig
-
-def extract_input_embeddings_and_predictions(model, dataloader):
-    embeddings = []
-    labels = []
-    predictions = []
-
-    for x, targets in dataloader:
-        t = Tensor(data=x)
-        logits = model.forward(t)
-
-        embeddings.append(np.asarray(x, dtype=np.float64).reshape(len(x), -1))
-        labels.append(np.asarray(targets))
-        predictions.append(logits.data.argmax(axis=1))
-
-    return (
-        np.concatenate(embeddings, axis=0),
-        np.concatenate(labels, axis=0),
-        np.concatenate(predictions, axis=0),
-    )
+    for digit in np.unique(targets):
+        mask = targets == digit
+        fig.add_trace(go.Scatter3d(x=y[mask, 0], y=y[mask, 1], z=y[mask, 2], mode='markers',
+                                  marker={'size': 3, 'opacity': 0.6}, name=f'digit {digit}',
+                                  text=targets[mask], customdata=preds[mask],
+                                  hovertemplate='true=%{text}<br>pred=%{customdata}<extra></extra>'))
+    if errors.any():
+        fig.add_trace(go.Scatter3d(x=y[errors, 0], y=y[errors, 1], z=y[errors, 2], mode='markers',
+                                  marker={'size': 4, 'color': 'black', 'symbol': 'x', 'opacity': 0.9},
+                                  name='misclassified',
+                                  text=[f'true={t}, pred={p}' for t, p in zip(targets[errors], preds[errors])],
+                                  hovertemplate='%{text}<extra>misclassified</extra>'))
+    fig.update_layout(title='t-SNE 3D (MNIST input image embeddings)',
+                      scene=dict(xaxis_title='t-SNE 1', yaxis_title='t-SNE 2', zaxis_title='t-SNE 3'))
+    fig.write_html(output_dir / 'tsne_3d.html')
+    print(f'Misclassified in t-SNE sample: {errors.sum()} of {len(errors)} ({errors.mean():.2%})')
 
 
-def summarize_tsne_errors(labels, predictions, n_classes=10, top_k=10):
-    labels = np.asarray(labels)
-    predictions = np.asarray(predictions)
-    errors_mask = labels != predictions
-    errors_count = int(errors_mask.sum())
-    total = len(labels)
-
-    pairs = []
-    for true_cls in range(n_classes):
-        for pred_cls in range(n_classes):
-            if true_cls == pred_cls:
-                continue
-            count = int(np.sum((labels == true_cls) & (predictions == pred_cls)))
-            if count:
-                pairs.append((count, true_cls, pred_cls))
-    pairs.sort(reverse=True)
-
-    print(f"Ошибок на t-SNE выборке: {errors_count} из {total} ({errors_count / total:.2%})")
-    print("Самые частые ошибки true -> pred:")
-    for count, true_cls, pred_cls in pairs[:top_k]:
-        print(f"  {true_cls} -> {pred_cls}: {count}")
-    if not pairs:
-        print("  ошибок нет")
-
-
-def run_post_train_tsne(model, dataloader, output_dir, perplexity, max_points):
-    embeddings, tsne_labels, tsne_preds = extract_input_embeddings_and_predictions(
-        model,
-        dataloader,
-    )
-    errors_mask = tsne_labels != tsne_preds
-    print(f"Input image embeddings: {embeddings.shape}")
-    summarize_tsne_errors(tsne_labels, tsne_preds, n_classes=10)
-
-    plot_tsne_3d(
-        embeddings=embeddings,
-        labels=tsne_labels,
-        output_path=output_dir / "tsne_3d.html",
-        perplexity=perplexity,
-        max_points=max_points,
-        errors_mask=errors_mask,
-        predictions=tsne_preds,
-        title="t-SNE 3D (MNIST input image embeddings)",
-    )
-
-
-def main() -> None:
+def main():
     args = parse_args()
     np.random.seed(args.seed)
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    args.data_dir.mkdir(parents=True, exist_ok=True)
-
     data = load_mnist(args.data_dir)
-
-    X = data.drop("class", axis=1).astype(float) / 255.0
-    y = data["class"]
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, random_state=args.seed, test_size=0.3, stratify=y
-    )
-
-    dataset = MNISTDataset(data=X_train, target=y_train)
-    test_dataset = MNISTDataset(data=X_test, target=y_test)
-
-    dataloader = DataLoader(
-        dataset=dataset,
-        batch_size=args.batch_size,
-        shuffle=True,
-        drop_last=False,
-    )
-
-    test_dataloader = DataLoader(
-        dataset=test_dataset,
-        batch_size=args.batch_size,
-        shuffle=False,
-        drop_last=False,
-    )
-
+    y = data.pop('class')
+    train_x, test_x, train_y, test_y = train_test_split(
+        data.astype(float) / 255.0, y, random_state=args.seed, test_size=0.3, stratify=y)
+    train = DataLoader(MNISTDataset(train_x, train_y), args.batch_size, shuffle=True)
+    test = DataLoader(MNISTDataset(test_x, test_y), args.batch_size)
     model = MNISTModel()
-
-    optimizer = SGD(params=model.parameters(), lr=args.lr)
-    loss_fn = CrossEntropyLoss()
-
+    optimizer = SGD(lr=args.lr, params=model.parameters())
+    criterion = CrossEntropyLoss()
+    history = []
     no_improve = 0
-    prev_loss = float("inf")
-    best_loss = float("inf")
-    best_state = None
-    train_losses = []
-    val_losses = []
-
-    for _ in range(args.epochs):
-        epoch_loss = 0.0
-        seen_samples = 0
-        for x, targets in dataloader:
-            optimizer.zero_grad()
-            logits = model.forward(Tensor(data=x))
-            loss = loss_fn.forward(logits=logits, target=targets)
-            loss.backward()
-            optimizer.step()
-            batch_size_actual = len(targets)
-            epoch_loss += float(loss.data) * batch_size_actual
-            seen_samples += batch_size_actual
-
-        avg_loss = epoch_loss / seen_samples
-        val_loss = mean_loss(model, test_dataloader, loss_fn)
-        train_losses.append(avg_loss)
-        val_losses.append(val_loss)
-
-        if avg_loss < best_loss:
-            best_loss = avg_loss
+    best_loss = prev_loss = float('inf')
+    for epoch in range(1, args.epochs + 1):
+        train_loss = epoch_loss(model, train, criterion, optimizer)
+        val_loss = epoch_loss(model, test, criterion)
+        history.append(dict(epoch=epoch, train_loss=train_loss, val_loss=val_loss))
+        if train_loss < best_loss:
+            best_loss = train_loss
             best_state = [p.data.copy() for p in model.parameters()]
-
-        if avg_loss < args.target_loss:
+        no_improve = no_improve + 1 if train_loss >= prev_loss else 0
+        prev_loss = train_loss
+        if train_loss < args.target_loss or no_improve >= args.patience:
             break
 
-        if avg_loss >= prev_loss:
-            no_improve += 1
-        else:
-            no_improve = 0
-        prev_loss = avg_loss
-
-        if no_improve >= args.patience:
-            break
-
-    plot_loss_curves(train_losses, val_losses, args.output_dir / "loss_curve.png")
-    save_training_log(train_losses, val_losses, args.output_dir / "training_log.csv")
-
-    if best_state is not None:
-        for p, v in zip(model.parameters(), best_state):
-            p.data[...] = v
-    save_parameters(model, args.output_dir / "mnist_cnn_model.npz")
-
-    results = evaluate(model=model, dataloader=test_dataloader, n_classes=10)
-    save_metrics(results, args.output_dir / "metrics.json")
-
-    print(f"Accuracy:           {results['accuracy']:.4f}")
-    print(f"Precision (macro):  {results['precision_macro']:.4f}")
-    print(f"Recall (macro):     {results['recall_macro']:.4f}")
-    print(f"F1 (macro):         {results['f1_macro']:.4f}")
-    print(f"Precision (weighted): {results['precision_weighted']:.4f}")
-    print(f"Recall (weighted):    {results['recall_weighted']:.4f}")
-    print(f"F1 (weighted):        {results['f1_weighted']:.4f}")
-    print(f"AUC (macro):        {results['roc']['auc_macro']:.4f}")
-
-    print("\nPer-class F1:")
-    for c, f1 in enumerate(results["per_class_f1"]):
-        print(f"  digit {c}: {f1:.4f}")
-
-    print("\nConfusion matrix:")
-    print(results["confusion_matrix"])
-
-    results["_cm_metric"].plot(args.output_dir / "confusion_matrix.png")
-    results["_roc_metric"].plot(args.output_dir / "roc_curve.png")
-
-    print("\n=== t-SNE ===")
-    run_post_train_tsne(
-        model=model,
-        dataloader=test_dataloader,
-        output_dir=args.output_dir,
-        perplexity=args.tsne_perplexity,
-        max_points=args.tsne_max_points,
-    )
-    print(f"Artifacts saved to: {args.output_dir}")
+    for p, values in zip(model.parameters(), best_state):
+        p.data[...] = values
+    output_dir = args.output_dir
+    log = pd.DataFrame(history)
+    log.to_csv(output_dir / 'training_log.csv', index=False)
+    ax = log.plot(x='epoch', y=['train_loss', 'val_loss'], marker='o', figsize=(7, 5), grid=True,
+                  xlabel='Epoch', ylabel='Loss', title='CNN MNIST Loss')
+    ax.figure.savefig(output_dir / 'loss_curve.png', bbox_inches='tight')
+    plt.close(ax.figure)
+    np.savez(output_dir / 'mnist_cnn_model.npz', **{f'param_{i}': p.data for i, p in enumerate(model.parameters())})
+    results, predictions = evaluate(model, test, output_dir)
+    (output_dir / 'metrics.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
+    print(json.dumps(results, indent=2))
+    cm = np.array(results['confusion_matrix'])
+    np.fill_diagonal(cm, 0)
+    mistakes = sorted(((cm[t, p], t, p) for t, p in zip(*cm.nonzero())), reverse=True)
+    print(f'Misclassified in test: {cm.sum()} of {len(test_y)} ({cm.sum() / len(test_y):.2%})')
+    for count, true, predicted in mistakes[:10]:
+        print(f'{true} -> {predicted}: {count}')
+    plot_tsne(test_x.to_numpy(), test_y.to_numpy(), predictions, output_dir,
+              args.tsne_max_points, args.tsne_perplexity)
+    print(f'Artifacts saved to: {output_dir}')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
