@@ -1,5 +1,6 @@
 import argparse
 import gc
+import pickle
 import hashlib
 import json
 from pathlib import Path
@@ -10,64 +11,15 @@ import matplotlib.pyplot as plt
 import mlflow
 import numpy as np
 import pandas as pd
-from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.metrics import (ConfusionMatrixDisplay, RocCurveDisplay, classification_report,
                              f1_score, roc_auc_score)
-from sklearn.model_selection import StratifiedKFold, train_test_split
 
 from ..core.autograd import CrossEntropyLoss, Tensor
 from ..core.backend import get_array_module, set_array_backend, to_numpy
 from ..core.optimizers import AdamW, Muon
-from .data import deduplicate_toxic_comments, load_toxic_comments, normalize_text
+from .data import encode, lexical_features, split_data
 from .bpe import train_fast_bpe
 from .model import ToxicTransformer
-
-
-def split_data(path):
-    frame = deduplicate_toxic_comments(load_toxic_comments(path))
-    frame['text'] = frame.text.map(normalize_text)
-    frame = frame[frame.text.str.len() > 0].reset_index(drop=True)
-    development, test = train_test_split(frame, test_size=0.15, random_state=42, stratify=frame.label)
-    train, val = train_test_split(development, test_size=0.176470588, random_state=42,
-                                  stratify=development.label)
-    return [part.reset_index(drop=True) for part in (train, val, test)]
-
-
-def lexical_features(train, val, test):
-    vectorizer = CountVectorizer(analyzer='char', ngram_range=(3, 5), min_df=2,
-                                 max_features=120000, binary=True)
-    matrices = [vectorizer.fit_transform(train.text), vectorizer.transform(val.text),
-                vectorizer.transform(test.text)]
-    labels = train.label.to_numpy()
-
-    def ratios(matrix, y):
-        positive = np.asarray(matrix[y == 1].sum(axis=0)).ravel() + 1
-        negative = np.asarray(matrix[y == 0].sum(axis=0)).ravel() + 1
-        return np.log(positive / (sum(y == 1) + 1)) - np.log(negative / (sum(y == 0) + 1))
-
-    def score(matrix, weights):
-        counts = np.asarray(matrix.sum(axis=1)).ravel().clip(1)
-        weighted = np.asarray(matrix @ weights).ravel()
-        return np.stack((weighted / counts, weighted / np.sqrt(counts),
-                         np.log1p(counts)), axis=1)
-
-    features = np.zeros((len(train), 3))
-    for fit, hold in StratifiedKFold(5, shuffle=True, random_state=42).split(labels, labels):
-        features[hold] = score(matrices[0][hold], ratios(matrices[0][fit], labels[fit]))
-    weights = ratios(matrices[0], labels)
-    mean, std = features.mean(axis=0), features.std(axis=0).clip(1e-6)
-    return [(part - mean).astype('float32') / std.astype('float32') for part in
-            (features, score(matrices[1], weights), score(matrices[2], weights))], (vectorizer, weights, mean, std)
-
-
-def encode(bpe, frame, length):
-    sequences = [bpe.encode(text) for text in frame.text]
-    result = np.zeros((len(frame), length), dtype=np.int32)
-    for i, sequence in enumerate(sequences):
-        if len(sequence) > length:
-            sequence = sequence[:length // 2] + sequence[-(length - length // 2):]
-        result[i, :len(sequence)] = np.asarray(sequence) + 1
-    return result, np.mean([len(seq) for seq in sequences]), np.mean([len(seq) > length for seq in sequences])
 
 
 def evaluate(model, arrays, criterion, batch):
@@ -114,6 +66,25 @@ def save_results(path, frame, scores, cutoff, history):
     return metrics
 
 
+def train_epoch(model, data, criterion, muon, adam, batch_size, rng):
+    xp = get_array_module()
+    x, features, labels = data
+    model.train()
+    losses, objectives = [], []
+    batches = np.array_split(rng.permutation(len(labels)), int(np.ceil(len(labels) / batch_size)))
+    for index in batches:
+        model.zero_grad()
+        logits, balance = model(xp.asarray(x[index]), xp.asarray(features[index]))
+        classification_loss = criterion(logits, labels[index])
+        loss = classification_loss + Tensor(0.01) * balance
+        loss.backward()
+        muon.step()
+        adam.step()
+        losses.append(float(classification_loss.data) * len(index))
+        objectives.append(float(loss.data) * len(index))
+    return sum(losses) / len(labels), sum(objectives) / len(labels)
+
+
 def fit(args, frames, features, size):
     xp = get_array_module()
     xp.random.seed(42)
@@ -128,7 +99,7 @@ def fit(args, frames, features, size):
             tokens, mean, truncated = encode(bpe, frame, args.max_length)
             arrays.append((tokens, lexical, frame.label.to_numpy()))
             mlflow.log_metrics({f'{part}_mean_tokens': float(mean), f'{part}_truncated': float(truncated)})
-        model = ToxicTransformer(bpe.actual_vocab_size + 1, args.width, True, features[0].shape[1])
+        model = ToxicTransformer(bpe.actual_vocab_size + 1, args.width, features[0].shape[1])
         params = model.parameters()
         muon_params = model.muon_parameters()
         muon_lr, adam_lr = 0.0025, 0.0005
@@ -138,27 +109,15 @@ def fit(args, frames, features, size):
         mlflow.log_params(vars(args) | {'vocab_size': size, 'actual_vocab_size': len(bpe.vocab),
                                         'moe': True, 'muon_lr': muon_lr, 'adam_lr': adam_lr,
                                         'parameters': sum(p.data.size for p in params)})
-        x, f, y = arrays[0]
         history, best, best_state, cutoff = [], -1, None, 0.5
         for epoch in range(args.epochs):
             factor = min((epoch + 1) / 2, 1) * (0.1 + 0.9 * (1 + np.cos(np.pi * epoch / args.epochs)) / 2)
             muon.lr, adam.lr = muon_lr * factor, adam_lr * factor
-            model.train()
-            losses, objectives = [], []
-            for index in np.array_split(rng.permutation(len(y)), int(np.ceil(len(y) / args.batch_size))):
-                model.zero_grad()
-                logits, balance = model(xp.asarray(x[index]), xp.asarray(f[index]))
-                classification_loss = criterion(logits, y[index])
-                loss = classification_loss + Tensor(0.01) * balance
-                loss.backward()
-                muon.step()
-                adam.step()
-                losses.append(float(classification_loss.data) * len(index))
-                objectives.append(float(loss.data) * len(index))
+            train_loss, objective = train_epoch(model, arrays[0], criterion, muon, adam, args.batch_size, rng)
             val_loss, val_scores = evaluate(model, arrays[1], criterion, args.batch_size)
             candidate = threshold(arrays[1][2], val_scores)
             f1 = f1_score(arrays[1][2], val_scores >= candidate, average='macro')
-            row = {'train_loss': sum(losses) / len(y), 'train_objective': sum(objectives) / len(y),
+            row = {'train_loss': train_loss, 'train_objective': objective,
                    'val_loss': val_loss, 'val_macro_f1': f1,
                    'muon_lr': muon.lr, 'adam_lr': adam.lr}
             history.append(row)
@@ -182,7 +141,6 @@ def fit(args, frames, features, size):
 
 
 def main():
-    import pickle
     parser = argparse.ArgumentParser()
     parser.add_argument('--data', type=Path, default=Path('data/raw/russian_comments_from_2ch_pikabu.csv'))
     parser.add_argument('--output-dir', type=Path, default=Path('outputs/lab5'))

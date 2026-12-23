@@ -29,35 +29,6 @@ class ByteLevelBPE:
         self.special_to_id = {}
         self.id_to_special = {}
 
-    def train(self, text, verbose=False):
-        chunks = GPT2_PAT.findall(text)
-        ids_per_chunk = [list(chunk.encode("utf-8")) for chunk in chunks]
-
-        n_merges = self.vocab_size - 256
-        for i in range(n_merges):
-            stats = Counter()
-            for ids in ids_per_chunk:
-                stats.update(itertools.pairwise(ids))
-
-            if not stats:
-                break
-            pair, count = stats.most_common(1)[0]
-            if count < self.min_frequency:
-                break
-
-            new_id = 256 + i
-            ids_per_chunk = [self._merge(ids, pair, new_id) for ids in ids_per_chunk]
-
-            self.merges[pair] = new_id
-            self.ranks[new_id] = i
-            self.vocab[new_id] = self.vocab[pair[0]] + self.vocab[pair[1]]
-
-            if verbose and (i + 1) % 100 == 0:
-                print(f"merge {i+1}/{n_merges}: {pair} -> {new_id} (count={count})")
-
-        self._register_special_tokens()
-        return self
-
     @staticmethod
     def _merge(ids, pair, new_id):
         out = []
@@ -161,10 +132,6 @@ class ByteLevelBPE:
         obj._register_special_tokens()
         return obj
 
-    def __repr__(self):
-        return f"ByteLevelBPE(vocab={self.actual_vocab_size}, merges={len(self.merges)})"
-
-
 def train_fast_bpe(text: str, vocab_size: int = 8192,
                    min_frequency: int = 2,
                    special_tokens: tuple[str, ...] = ()) -> ByteLevelBPE:
@@ -212,20 +179,7 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
             for p, occurrences in old_pairs.items():
                 pair_counts[p] -= freq * occurrences
                 changed.add(p)
-            merged = []
-            i = 0
-            while i < len(word):
-                if (
-                    i < len(word) - 1
-                    and word[i] == pair[0]
-                    and word[i + 1] == pair[1]
-                ):
-                    merged.append(new_id)
-                    i += 2
-                else:
-                    merged.append(word[i])
-                    i += 1
-            new_word = tuple(merged)
+            new_word = tuple(ByteLevelBPE._merge(word, pair, new_id))
             words[word_idx] = new_word
             new_pairs = Counter(word_pairs(new_word))
             for p, occurrences in new_pairs.items():

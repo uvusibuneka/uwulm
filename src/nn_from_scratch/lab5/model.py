@@ -34,12 +34,12 @@ class Experts(Module):
 
 
 class Block(Module):
-    def __init__(self, width, hidden, heads, dropout, sparse):
-        self.attention = MultiheadAttention(width, heads, use_rope=True, max_len=256)
+    def __init__(self, width, sparse):
+        self.attention = MultiheadAttention(width)
         self.attn_norm = RMSNorm(width)
         self.ffn_norm = RMSNorm(width)
-        self.ffn = Experts(width, hidden) if sparse else SwiGLU(width, hidden * 2)
-        self.dropout = Dropout(dropout)
+        self.ffn = Experts(width, width * 2) if sparse else SwiGLU(width, width * 4)
+        self.dropout = Dropout(0.15)
         self.sparse = sparse
 
     def forward(self, x, mask):
@@ -53,9 +53,9 @@ class Block(Module):
 
 
 class ToxicTransformer(Module):
-    def __init__(self, vocab_size, width=64, sparse=True, feature_dim=0):
+    def __init__(self, vocab_size, width, feature_dim):
         self.embedding = TokenEmbedding(vocab_size, width)
-        self.blocks = [Block(width, width * 2, 4, 0.15, sparse and i == 1) for i in range(2)]
+        self.blocks = [Block(width, False), Block(width, True)]
         self.norm = RMSNorm(width)
         self.dropout = Dropout(0.15)
         self.hidden = Linear(width * 6 + feature_dim, width)
