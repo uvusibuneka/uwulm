@@ -47,7 +47,7 @@ class Module(ABC):
 
     def zero_grad(self):
         for p in self.parameters():
-            p.zero_grad()
+            p.grad.fill(0)
 
     def parameters(self):
         params = []
@@ -83,16 +83,19 @@ class Module(ABC):
 
 
 class Linear(Module):
-    def __init__(self, in_features: int, out_features: int):
+    def __init__(self, in_features: int, out_features: int, bias: bool = True):
         np = get_array_module()
         self.input = in_features
         self.output = out_features
         limit = np.sqrt(6.0 / (in_features + out_features))
-        self.bias = Tensor(data=np.zeros((1, out_features)))
+        self.bias = Tensor(data=np.zeros((1, out_features))) if bias else None
         self.W = Tensor(data=np.random.uniform(-limit, limit, size=(out_features, in_features)))
 
     def forward(self, x):
-        return x @ self.W.transpose(1, 0) + self.bias
+        out = x @ self.W.transpose(1, 0)
+        if self.bias is not None:
+            out = out + self.bias
+        return out
 
 
 class Sigmoid(Module):

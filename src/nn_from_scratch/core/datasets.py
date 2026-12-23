@@ -67,6 +67,7 @@ class DataLoader:
         batch_size: int,
         shuffle: bool = False,
         drop_last: bool = False,
+        collate_fn=None,
     ):
         if batch_size <= 0:
             raise ValueError(
@@ -77,6 +78,7 @@ class DataLoader:
         self.batch_size = batch_size
         self.shuffle = shuffle
         self.drop_last = drop_last
+        self.collate_fn = collate_fn
 
     def __len__(self):
         n = len(self.dataset)
@@ -103,8 +105,15 @@ class DataLoader:
                 break
 
             batch_ids = ids[start:end]
-
-            yield self.dataset[batch_ids]
+            if isinstance(self.dataset, list):
+                batch = [self.dataset[i] for i in batch_ids]
+            else:
+                batch = self.dataset[batch_ids]
+            if self.collate_fn is not None:
+                batch = self.collate_fn(batch)
+            elif isinstance(batch, list) and batch and isinstance(batch[0], dict):
+                batch = {key: np.stack([item[key] for item in batch]) for key in batch[0]}
+            yield batch
 
 
 class TextDataset(Dataset):

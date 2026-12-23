@@ -171,7 +171,9 @@ class Tensor:
         return result
 
     def __truediv__(self, other):
-        return self * (other ** -1)
+        if isinstance(other, Tensor):
+            return self * (other ** -1)
+        return self * (Tensor(other) ** -1)
 
     def exp(self):
         xp = get_array_module()
@@ -370,6 +372,18 @@ class Tensor:
         result._op = _backward
         return result
 
+    def scatter_add(self, idx, value):
+        xp = get_array_module()
+        data = xp.array(self.data, copy=True)
+        xp.add.at(data, idx, xp.asarray(value.data))
+        result = Tensor(data)
+        result._prev = (self, value)
+        def _backward():
+            self.grad += result.grad
+            value.grad += result.grad[idx]
+        result._op = _backward
+        return result
+
     @staticmethod
     def concatenate(tensors, axis=0):
         xp = get_array_module()
@@ -398,7 +412,8 @@ class Tensor:
 
 
 class CrossEntropyLoss:
-    def __init__(self):
+    def __init__(self, label_smoothing: float = 0.0):
+        self.label_smoothing = float(label_smoothing)
         self.result = None
 
     def forward(
@@ -409,10 +424,9 @@ class CrossEntropyLoss:
         xp = get_array_module()
         if logits.data.ndim == 1:
             logits = logits.reshape(1, logits.data.shape[0])
-            target = np.asarray([target], dtype=int)
+            target = xp.asarray([target], dtype=int)
         else:
-            target = np.asarray(target, dtype=int)
-        target = xp.asarray(target, dtype=int)
+            target = xp.asarray(target, dtype=int)
 
         # softmax-часть всегда в fp32 (у fp16-логитов exp переполнился бы)
         logits = logits.to(_compute_dtype(logits.data))
@@ -424,19 +438,19 @@ class CrossEntropyLoss:
         )
 
         shifted = logits - max_logits
+        log_probs = shifted - shifted.exp().sum(axis=1, keepdims=True).log()
+        nll = -log_probs[(rows, target)]
 
-        correct_logits = shifted[
-            (rows, target)
-        ]
+        if self.label_smoothing > 0.0:
+            smooth = -log_probs.mean(axis=1)
+            per_sample = (
+                Tensor(1.0 - self.label_smoothing) * nll
+                + Tensor(self.label_smoothing) * smooth
+            )
+        else:
+            per_sample = nll
 
-        log_sum_exp = (
-            shifted
-            .exp()
-            .sum(axis=1)
-            .log()
-        )
-
-        self.result = (-correct_logits + log_sum_exp).mean()
+        self.result = per_sample.mean()
         return self.result
 
     def backward(self):
