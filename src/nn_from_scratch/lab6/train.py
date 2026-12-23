@@ -15,7 +15,7 @@ from ..core.autograd import Tensor
 from ..core.backend import set_array_backend, to_numpy
 from ..core.optimizers import Adam
 from .data import collate_graphs, load_graphs, regression_metrics, stratified_split
-from .model import GNN
+from .model import GCN
 
 
 BATCH_SIZE = 32
@@ -89,7 +89,7 @@ def train(args):
     features = (features - feature_mean) / feature_std
     composition, labels = composition_baseline(graphs, target, train_idx)
     mean, std = target[train_idx].mean(), target[train_idx].std()
-    model = GNN()
+    model = GCN()
     optimizer = Adam(1e-3, model.parameters(), weight_decay=1e-5)
     mlflow.log_params({**vars(args), "batch_size": BATCH_SIZE, "seed": SEED,
                        "parameters": sum(p.data.size for p in model.parameters()),
@@ -150,14 +150,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=Path, default=Path("data/raw/idao2022/dichalcogenides_public"))
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/lab6"))
-    parser.add_argument("--epochs", type=int, default=40)
+    parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--array-backend", default="auto")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[logging.StreamHandler(),
                         logging.FileHandler(args.output_dir / "training.log", mode="w")], force=True)
     mlflow.set_experiment("uwulm-lab6-crystal-gnn")
-    with mlflow.start_run(run_name="simple-gnn"):
+    with mlflow.start_run(run_name="gcn"):
         train(args)
 
 

@@ -84,9 +84,11 @@ def collate_graphs(graphs, features):
         size = len(graph.z)
         x[i, :size, :4] = np.eye(4, dtype=np.float32)[graph.z.astype(int)-1]
         x[i, :size, 4] = graph.degree
-        adjacency[i, graph.dst, graph.src] = 1 / graph.dist
+        adjacency[i, graph.dst, graph.src] = 1
+        adjacency[i, np.arange(size), np.arange(size)] = 1
         mask[i, :size] = 1
-    adjacency /= np.maximum(adjacency.sum(axis=-1, keepdims=True), 1e-8)
+    inv_degree = np.maximum(adjacency.sum(axis=-1), 1) ** -0.5
+    adjacency *= inv_degree[:, :, None] * inv_degree[:, None, :]
     return x, adjacency, mask, features
 
 

@@ -2,30 +2,33 @@ import numpy as np
 import pytest
 
 from nn_from_scratch.core.backend import set_array_backend
-from nn_from_scratch.lab6.model import GNN
+from nn_from_scratch.lab6.model import GCN
 from nn_from_scratch.lab6.train import composition_baseline
 from nn_from_scratch.lab6.data import CrystalGraph, collate_graphs
 
 
 def graph(z, target=0.0):
     n = len(z)
-    src = np.arange(n)
-    dst = np.roll(src, 1)
-    return CrystalGraph("test", np.asarray(z), np.ones(n), src, dst, np.ones(n),
+    src = np.r_[np.arange(n-1), np.arange(1, n)]
+    dst = np.r_[np.arange(1, n), np.arange(n-1)]
+    return CrystalGraph("test", np.asarray(z), np.ones(n), src, dst, np.ones(len(src)),
                         np.bincount(z, minlength=5)[1:]/n, np.zeros(10), target)
 
 
-def test_message_gradient_and_padding():
+def test_gcn_normalization_gradient_and_padding():
     set_array_backend("numpy")
     np.random.seed(42)
-    model = GNN()
+    model = GCN()
     sample = graph([1, 2, 3])
     features = np.zeros((1, 10), dtype=np.float32)
     batch = collate_graphs([sample], features)
+    cross = 1 / np.sqrt(6)
+    np.testing.assert_allclose(batch[1][0], [[.5, cross, 0], [cross, 1/3, cross],
+                                          [0, cross, .5]], rtol=1e-6)
     pred = model(batch)
     model.zero_grad()
     pred.backward()
-    param = model.message_layers[0].W
+    param = model.layers[0].W
     index = np.unravel_index(abs(param.grad).argmax(), param.grad.shape)
     analytic = param.grad[index]
     original = param.data[index]
