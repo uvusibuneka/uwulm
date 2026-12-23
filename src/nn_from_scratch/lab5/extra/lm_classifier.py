@@ -1,21 +1,5 @@
-"""Классификация токсичных комментариев предобученным NanoGPT.
 
-Перенос: претрейн LM (outputs/lab5_lm) -> backbone выдаёт скрытые состояния,
-mean-pool по реальным (не паддированным) позициям -> линейная голова [B, 2]
-(0 = не токсичный, 1 = токсичный). Всё тело дообучается с малым lr, голова —
-с ускоренным (--head-lr-mult), полный finetune на оставшихся 14,4k комментах.
 
-Правый паддинг корректен по построению: causal-attention гарантирует, что
-скрытые состояния позиций t < len(doc) не видят токенов правее, поэтому маска
-пуллинга нужна только по длине документа.
-
-Артефакты: outputs/lab5_lm_clf/{best_ckpt.npz, best_ckpt.json, ckpt.npz,
-config.json, log.csv, metrics.json}
-
-Пример:
-  PYTHONPATH=src python -m nn_from_scratch.lab5.extra.lm_classifier \
-      --base outputs/lab5_lm --array-backend cupy --steps 1200
-"""
 
 import argparse
 import csv
@@ -37,6 +21,7 @@ from nn_from_scratch.core.optimizers import AdamW
 from nn_from_scratch.lab5.extra.bpe import ByteLevelBPE
 from nn_from_scratch.lab5.data import deduplicate_toxic_comments, load_toxic_comments
 from nn_from_scratch.lab5.extra.lm_corpus import BOS, EOT
+from nn_from_scratch.lab5.extra.mlflow_util import MlflowLogger
 from nn_from_scratch.lab5.extra.nanogpt import NanoGPT
 
 
@@ -52,7 +37,7 @@ def parse_args():
     parser.add_argument("--val-share", type=float, default=0.15)
     parser.add_argument("--historical-test", action="store_true")
     parser.add_argument("--scratch", action="store_true", help="Use the base tokenizer and architecture with random weights")
-    # обучение
+
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--steps", type=int, default=1200)
     parser.add_argument("--lr", type=float, default=1e-4)
@@ -74,17 +59,18 @@ def parse_args():
     parser.add_argument("--eval-every", type=int, default=200)
     parser.add_argument("--resume-weights", type=Path)
     parser.add_argument("--patience", type=int, default=0, help="Stop after this many validation checks without improvement")
+
+    parser.add_argument("--mlflow-experiment", default="lab5-clf",
+                        help="имя эксперимента MLflow")
+    parser.add_argument("--run-name", default=None,
+                        help="имя run в MLflow")
+    parser.add_argument("--no-mlflow", action="store_true",
+                        help="отключить логирование в MLflow")
     return parser.parse_args()
 
 
-# ------------------------------ модель ------------------------------
-
 class PooledClassifier:
-    """Backbone NanoGPT + mean+max-pool (или только mean) + линейная голова.
 
-    masked-max: паддированные позиции получают константу (-1e9), так что
-    softmax-максимум по реальным позициям не искажается.
-    """
 
     def __init__(self, backbone: NanoGPT, pool: str = "mean|max"):
         self.backbone = backbone
@@ -97,14 +83,16 @@ class PooledClassifier:
         self.head_b = Tensor(b.astype(np.float32))
 
     def features(self, batch_ids: np.ndarray, widths: np.ndarray) -> tuple[Tensor, ...]:
-        """Пуллинг скрытых состояний по первым widths позициям (по частям)."""
+
         xp = get_array_module()
         ids = xp.asarray(batch_ids)
-        h = self.backbone.embedding(ids)
         positions = xp.arange(batch_ids.shape[1])
-        for block in self.backbone.blocks.layers:
+        blocks = self.backbone.blocks
+        layers = blocks.layers if hasattr(blocks, "layers") else blocks
+        h = self.backbone.embedding(ids)
+        for block in layers:
             h = block(h, positions=positions)
-        h = self.backbone.norm(h)  # [B, T, d]
+        h = self.backbone.norm(h)
 
         mask3d_np = (
             np.arange(batch_ids.shape[1])[None, :] < widths[:, None]
@@ -136,11 +124,9 @@ class PooledClassifier:
         return self.backbone.parameters() + [self.head_w, self.head_b]
 
 
-# ------------------------------ данные ------------------------------
-
 def encode_dataset(bpe: ByteLevelBPE, texts: list[str], bos_id: int, eot_id: int,
                    token_cap: int) -> list[np.ndarray]:
-    """Каждый комментарий -> [BOS, tokens<=cap, EOT] (int32)."""
+
     docs = []
     for text in texts:
         ids = bpe.encode(text)
@@ -152,7 +138,7 @@ def encode_dataset(bpe: ByteLevelBPE, texts: list[str], bos_id: int, eot_id: int
 
 
 def collate(docs: list[np.ndarray], labels: list[int], pad_value: int):
-    """Правый pad до макс. длины в батче; widths = реальная длина (с EOT)."""
+
     widths = np.array([len(d) for d in docs], dtype=np.int64)
     width = int(widths.max())
     xs = np.stack([
@@ -162,8 +148,6 @@ def collate(docs: list[np.ndarray], labels: list[int], pad_value: int):
     ys = np.array(labels, dtype=np.int64)
     return xs, ys, widths
 
-
-# ------------------------------ метрики ------------------------------
 
 def confusion_counts(pred: np.ndarray, labels: np.ndarray) -> tuple[int, int, int, int]:
     tp = int(((pred == 1) & (labels == 1)).sum())
@@ -179,7 +163,7 @@ def f1_score(tp: int, fp: int, fn: int) -> float:
 
 
 def eval_batch_probs(clf: PooledClassifier, xs: np.ndarray, widths: np.ndarray) -> np.ndarray:
-    """toxic-вероятность [B] по логизам [B, 2]."""
+
     logits_np = to_numpy(clf.logits(xs, widths).data).astype(np.float64)
     e = np.exp(logits_np - logits_np.max(axis=1, keepdims=True))
     return e[:, 1] / e.sum(axis=1)
@@ -187,7 +171,7 @@ def eval_batch_probs(clf: PooledClassifier, xs: np.ndarray, widths: np.ndarray) 
 
 def evaluate(clf: PooledClassifier, val: list[tuple[np.ndarray, int]],
              batch_size: int, pad_value: int) -> dict:
-    """val loss, F1 с автоподбором порога, accuracy, confusion."""
+
     ce = CrossEntropyLoss()
     losses, probs, labels = [], [], []
     order = np.arange(len(val))
@@ -221,8 +205,6 @@ def evaluate(clf: PooledClassifier, val: list[tuple[np.ndarray, int]],
     }
 
 
-# ------------------------------ обучение ------------------------------
-
 def lr_at(step: int, args) -> float:
     if args.warmup_steps and step <= args.warmup_steps:
         return args.lr * step / args.warmup_steps
@@ -252,6 +234,19 @@ def save_model(clf: PooledClassifier, path: Path, config: dict,
         with open(path.with_suffix(".json"), "w", encoding="utf-8") as f:
             json.dump({"config": config, "metrics": metrics}, f,
                       ensure_ascii=False, indent=1)
+
+
+def make_logger(args, config: dict) -> MlflowLogger:
+    if args.no_mlflow:
+        return MlflowLogger("disabled")
+    run_name = args.run_name or f"clf-{config.get('architecture', 'nano')}-{args.steps}-steps"
+    description = (
+        f"Классификатор токсичности: база={args.base}, "
+        f"архитектура={config.get('architecture')}, шагов={args.steps}, "
+        f"lr={args.lr}, pool={args.pool}, dropout={args.dropout}"
+    )
+    return MlflowLogger(args.mlflow_experiment, run_name=run_name,
+                        description=description)
 
 
 def main() -> int:
@@ -284,7 +279,7 @@ def main() -> int:
     print("кодирование комментариев BPE...", flush=True)
     encoded = encode_dataset(bpe, texts, bos_id, eot_id, args.token_cap)
 
-    # стратифицированный сплит 85/15
+
     rng = np.random.default_rng(args.seed)
     idx_pos = np.flatnonzero(labels == 1)
     idx_neg = np.flatnonzero(labels == 0)
@@ -303,15 +298,33 @@ def main() -> int:
     print(f"train={len(train)} val={len(val)} "
           f"(val toxic={sum(1 for _, y in val if y == 1)})", flush=True)
 
-    backbone = NanoGPT(
-        vocab_size=config["vocab_size"],
-        d_model=config["d_model"],
-        n_heads=config["n_heads"],
-        n_layers=config["n_layers"],
-        d_ff=config["d_ff"],
-        context_length=config["context_length"],
-        dropout=args.dropout,  # регуляризация файнтюна (в претрейне была 0)
-    )
+    if config.get("architecture") == "MoEGPT":
+        from nn_from_scratch.lab5.extra.moe_model import MoEGPT
+        backbone = MoEGPT(
+            vocab_size=config["vocab_size"],
+            d_model=config["d_model"],
+            n_heads=config["n_heads"],
+            n_layers=config["n_layers"],
+            d_ff=config["d_ff"],
+            context_length=config["context_length"],
+            dropout=args.dropout,
+            n_experts=config.get("n_experts", 8),
+            top_k=config.get("top_k", 2),
+            decoder_sparse_step=config.get("decoder_sparse_step", 2),
+            n_kv_heads=config.get("n_kv_heads"),
+            d_latent=config.get("d_latent"),
+            mtp_weight=0.0,
+        )
+    else:
+        backbone = NanoGPT(
+            vocab_size=config["vocab_size"],
+            d_model=config["d_model"],
+            n_heads=config["n_heads"],
+            n_layers=config["n_layers"],
+            d_ff=config["d_ff"],
+            context_length=config["context_length"],
+            dropout=args.dropout,
+        )
     clf = PooledClassifier(backbone, pool=args.pool)
     n_params = sum(int(p.data.size) for p in clf.parameters())
     print(f"параметров всего: {n_params / 1e6:.2f}M "
@@ -322,8 +335,17 @@ def main() -> int:
     xp0 = get_array_module()
     if not args.scratch:
         with np.load(args.base / "best_ckpt.npz") as state:
+            n_ckpt = len(state.files)
+            loaded = 0
             for i, param in enumerate(back_params):
-                param.data[...] = xp0.asarray(state[f"param_{i}"])
+                if i >= n_ckpt:
+                    break
+                arr = xp0.asarray(state[f"param_{i}"])
+                if arr.shape == param.data.shape:
+                    param.data[...] = arr
+                    loaded += 1
+            print(f"загружено {loaded}/{len(back_params)} параметров из чекпоинта "
+                  f"(в чекпоинте {n_ckpt})", flush=True)
 
     body_optimizer = AdamW(lr=args.lr, params=back_params,
                            weight_decay=args.weight_decay)
@@ -353,6 +375,24 @@ def main() -> int:
     with open(log_path, "w", encoding="utf-8") as f_log:
         csv.writer(f_log).writerow(
             ["step", "loss", "val_loss", "val_f1", "val_acc", "lr"])
+
+    log = make_logger(args, config)
+    log.log_params({
+        "база": str(args.base),
+        "архитектура": config.get("architecture"),
+        "d_model": config.get("d_model"),
+        "n_layers": config.get("n_layers"),
+        "token_cap": args.token_cap,
+        "batch_size": args.batch_size,
+        "steps": args.steps,
+        "lr": args.lr,
+        "head_lr_mult": args.head_lr_mult,
+        "dropout": args.dropout,
+        "pool": args.pool,
+        "balanced": bool(args.balanced),
+        "seed": args.seed,
+    })
+    log.set_tag("этап", "классификатор")
 
     best_f1 = -1.0
     best_step = 0
@@ -445,6 +485,7 @@ def main() -> int:
             with open(log_path, "a", encoding="utf-8") as f_log:
                 csv.writer(f_log).writerow(
                     [step, loss_value, "", "", "", body_optimizer.lr])
+            log.log_metric("loss", loss_value, step=step)
 
         if step % args.eval_every == 0 or step == args.steps:
             backbone.eval()
@@ -465,6 +506,8 @@ def main() -> int:
                 csv.writer(f_log).writerow([
                     step, "", metrics["loss"], metrics["f1"], metrics["accuracy"],
                     body_optimizer.lr])
+            log.log_metrics({"val_loss": metrics["loss"], "val_f1": metrics["f1"],
+                             "val_acc": metrics["accuracy"]}, step=step)
             if args.patience and stale >= args.patience:
                 print(f"Early stopping at step {step}", flush=True)
                 break
@@ -500,6 +543,12 @@ def main() -> int:
         np.savez_compressed(args.out_dir / "test_predictions.npz", labels=y, scores=scores, predictions=pred)
     with open(args.out_dir / "metrics.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=1)
+    log.log_artifact(args.out_dir / "metrics.json")
+    log.log_artifact(args.out_dir / "log.csv")
+    log.log_metric("итоговый_f1", best_f1)
+    log.set_tag("best_f1", f"{best_f1:.4f}")
+    log.set_tag("статус", "завершён")
+    log.end("FINISHED")
     print(f"итог: best f1={best_f1:.4f} (шаг {best_step}), "
           f"final f1={final['f1']:.4f}, "
           f"время {(time.time() - start_time):.0f}s", flush=True)

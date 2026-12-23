@@ -1,11 +1,5 @@
-"""LoRA на самописном графе: замороженный Linear + обучаемые A/B.
 
-Классика Hu et al., 2021: W (out×in) заморожен, рядом низкоранговые
-A (r×in), B (out×r); forward: x@W^T + (alpha/r) * (x@A^T)@B^T.
-B инициализируется нулями — на старте адаптер ничего не меняет.
 
-Библиотеки не используются — только наш Tensor/Module.
-"""
 
 import json
 
@@ -28,14 +22,14 @@ class LoRALinear(Module):
         self.scale = float(alpha) / float(rank)
 
         in_features, out_features = base.input, base.output
-        # A ~ N(0, 1/in), B = 0: delta = 0 на первом шаге
+
         self.A = Tensor(
             np.random.randn(rank, in_features) / np.sqrt(in_features)
         )
         self.B = Tensor(np.zeros((out_features, rank)))
 
     def forward(self, x):
-        base_out = self.base(x)  # замороженный путь
+        base_out = self.base(x)
         lora = (x @ self.A.transpose(1, 0)) @ self.B.transpose(1, 0)
         return base_out + lora * Tensor(self.scale)
 
@@ -43,7 +37,7 @@ class LoRALinear(Module):
         return [self.A, self.B]
 
     def merge(self):
-        """Откат к чистому Linear (сохранить веса адаптера нужно заранее)."""
+
         return self.base
 
     def state(self):
@@ -61,11 +55,8 @@ def attach_lora(
     alpha: float = 16.0,
     target_attrs: tuple[str, ...] = ("Wq", "Wk", "Wv", "Wo", "fc1", "fc2"),
 ):
-    """Замена Linear на LoRALinear по путям вида blocks.<i>.attn_layer.Wq.
 
-    Возвращает словарь {путь: LoRALinear} — по нему сохраняется/восстанавл
-    ивается состояние адаптеров.
-    """
+
     attached = {}
 
     def walk(node: Module, path: str):
@@ -95,7 +86,7 @@ def lora_parameters(attached: dict) -> list[Tensor]:
 
 
 def frozen_parameters(model: Module, attached: dict) -> list[Tensor]:
-    """Все параметры, кроме адаптерных (для zero_grad между шагами)."""
+
     adapter_ids = {id(p) for p in lora_parameters(attached)}
     trainable = []
     for p in model.parameters():
@@ -105,7 +96,7 @@ def frozen_parameters(model: Module, attached: dict) -> list[Tensor]:
 
 
 def save_lora(attached: dict, path):
-    """Сохраняет адаптеры (cupy-массивы конвертируются в numpy)."""
+
     arrays = {}
     for index, (_, lora) in enumerate(sorted(attached.items())):
         state = lora.state()
@@ -115,14 +106,14 @@ def save_lora(attached: dict, path):
 
 
 def save_lora_paths(attached: dict, path):
-    """JSON со списком путей адаптеров (порядок соответствует save_lora)."""
+
     paths = [key for key, _ in sorted(attached.items())]
     with open(path, "w", encoding="utf-8") as f:
         json.dump(paths, f, ensure_ascii=False, indent=2)
 
 
 def load_lora_into_model(model: Module, path) -> dict:
-    """Восстанавливает адаптеры, сохранённые save_lora (нужна та же топология)."""
+
     xp = get_array_module()
     attached = attach_lora(model)
     with np.load(path) as blob:

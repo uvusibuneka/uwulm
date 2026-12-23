@@ -1,14 +1,5 @@
-"""LoRA-файнтюн претрейна NanoGPT на токсичных комментариях 2ch/Пикабу.
 
-«Матерный попугай»: адаптеры (A/B) обучаются только на токсичных
-комментариях в двух форматах одновременно:
-  - стрим:  <bos> текст комментария <eot>       (попугай достраивает реплику)
-  - QA:     <bos> Вопрос: {шаблон} Ответ: {комментарий} <eot>
-Базовые веса заморожены, обновляются только адаптеры.
 
-  PYTHONPATH=src python -m nn_from_scratch.lab5.extra.finetune_parrot \
-      --base outputs/lab5_lm --steps 1200
-"""
 
 import argparse
 import csv
@@ -54,7 +45,7 @@ def parse_args():
     parser.add_argument("--targets", type=str,
                         default="Wq,Wk,Wv,Wo,fc1,fc2",
                         help="Имена Linear для адаптеров через запятую")
-    # обучение
+
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--steps", type=int, default=1200)
     parser.add_argument("--lr", type=float, default=1e-3)
@@ -139,7 +130,7 @@ def clip_gradients(parameters, max_norm: float) -> float:
 
 
 def sample_batch_from_pool(pool: list[np.ndarray], args) -> tuple[np.ndarray, np.ndarray]:
-    """Окна длиннее context: документы короче окна зацикливаемomosчью ролла."""
+
     xp = get_array_module()
     ids_list = []
     targets_list = []
@@ -147,7 +138,7 @@ def sample_batch_from_pool(pool: list[np.ndarray], args) -> tuple[np.ndarray, np
         doc = pool[int(np.random.randint(0, len(pool)))]
         if len(doc) <= args.context + 1:
             reps = (args.context + 2 + len(doc) - 1) // len(doc)
-            doc = np.tile(doc, reps)  # зацикливание для коротких
+            doc = np.tile(doc, reps)
         start = int(np.random.randint(0, max(1, len(doc) - args.context - 1)))
         window = doc[start:start + args.context]
         target = doc[start + 1:start + args.context + 1]
@@ -182,7 +173,7 @@ def main() -> int:
     )
     load_base(model, args.base)
 
-    # --- документы для файнтюна ---
+
     data = load_toxic_comments(args.csv)
     if args.source == "toxic":
         subset = data[data["label"] == 1]
@@ -231,7 +222,7 @@ def main() -> int:
         print(f"кап: {args.max_tokens} токенов, оставлено {len(pool)} документов")
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
-    # --- LoRA ---
+
     targets = tuple(t.strip() for t in args.targets.split(",") if t.strip())
     attached = attach_lora(model, rank=args.rank, alpha=args.alpha,
                            target_attrs=targets)
@@ -267,7 +258,7 @@ def main() -> int:
                 targets_arr,
             )
             loss.backward()
-            # замороженные параметры не должны копить мусор
+
             for p in frozen:
                 p.grad[...] = 0
             clip_gradients(adapters, args.grad_clip)
@@ -302,7 +293,7 @@ def main() -> int:
             generated = bpe.decode(out_ids)
             print(f"  qa@{step}: {generated[:220]}", flush=True)
 
-    # --- сохранение адаптеров ---
+
     arrays = {}
     for index, (_, lora) in enumerate(sorted(attached.items())):
         state = lora.state()

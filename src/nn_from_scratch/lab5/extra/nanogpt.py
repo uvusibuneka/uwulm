@@ -1,10 +1,5 @@
-"""NanoGPT: next-token prediction.
 
-NanoGPTMLP — старый MLP-baseline (оставлен как он был).
-NanoGPT     — настоящий декодер-трансформер на блоках lab5.nn:
-              token embedding -> RoPE + causal attention blocks -> LayerNorm
-              -> lm_head (связан с эмбеддингом, если tie_weights).
-"""
+
 
 import numpy as np
 
@@ -20,7 +15,7 @@ from ..nn import (
 
 
 class NanoGPTMLP(Module):
-    """Minimal MLP baseline for next-token prediction (not a transformer)."""
+
 
     def __init__(self, d_model, context_length, vocab_size):
         super().__init__()
@@ -48,13 +43,7 @@ class NanoGPTMLP(Module):
 
 
 class NanoGPT(Module):
-    """Декодер-трансформер: next-token prediction на всех позициях.
 
-    forward([B, T]) -> logits [B, T, V]; позиция t предсказывает токен t+1
-    (autoregressive, причинное внимание). Модель без паддинга: если окно
-    короче T, используйте pad-токен — обучение должно идти маскированной
-    частью (см. pretrain_lm.py).
-    """
 
     def __init__(
         self,
@@ -113,6 +102,6 @@ class NanoGPT(Module):
         return h @ self.lm_head
 
     def load_from(self, other: "NanoGPT") -> None:
-        """Копирование весов из другой архитектурно идентичной модели."""
+
         for target, source in zip(self.parameters(), other.parameters()):
             target.data[...] = source.data

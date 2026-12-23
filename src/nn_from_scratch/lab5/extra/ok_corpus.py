@@ -1,4 +1,4 @@
-"""Prepare the original Kaggle OK.ru fastText archive for Lab 5 LM training."""
+
 import hashlib
 import json
 import re
@@ -10,6 +10,47 @@ from .lm_corpus import EOT, clean_doc, load_toxic_comments
 
 SOURCE = "https://www.kaggle.com/datasets/alexandersemiletov/toxic-russian-comments"
 LABELS = re.compile(r"^(?:__label__[A-Z]+\s+)+")
+TOXIC_TAGS = ("INSULT", "THREAT", "OBSCENE", "HATE")
+
+
+def ok_toxic_docs(archive: Path, lab_csv: Path) -> list[str]:
+
+
+    excluded = {text_key(t) for t in load_toxic_comments(lab_csv)["text"]}
+    seen = set()
+    docs = []
+    with ZipFile(archive) as source, source.open("dataset.txt") as rows:
+        for row in rows:
+            raw = row.decode("utf-8-sig").strip()
+            head = raw.split(" ", 1)[0]
+            if not any(tag in head for tag in TOXIC_TAGS):
+                continue
+            text = LABELS.sub("", raw)
+            doc = clean_doc(text, min_len=20, max_len=2500)
+            if doc is None or "__label__" in doc or EOT in doc:
+                continue
+            key = text_key(doc)
+            if key in excluded or key in seen:
+                continue
+            seen.add(key)
+            docs.append(doc)
+    return docs
+
+
+def build_ok_toxic_corpus(archive: Path, lab_csv: Path, directory: Path,
+                          repeat: int = 1) -> Path:
+
+    path = directory / "ok_toxic.txt"
+    docs = ok_toxic_docs(archive, lab_csv)
+    if not docs:
+        raise ValueError("OK.ru archive produced no toxic documents")
+    repeated = docs * max(1, repeat)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f"\n{EOT}\n".join(repeated))
+    print(f"ok_toxic: {len(docs)} уникальных, {len(repeated)} с повтором x{repeat}",
+          flush=True)
+    return path
 
 
 def text_key(text: str) -> str:

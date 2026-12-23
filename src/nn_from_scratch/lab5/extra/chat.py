@@ -1,14 +1,5 @@
-"""Чат с «матерным попугаем»: LoRA-NanoGPT поверх претрейна.
 
-Два режима:
-  - chat: попугай продолжает вашу реплику (достраивание комментария);
-  - qa:   формат «Вопрос: ... Ответ: ...» — попугай отвечает.
 
-Команды: /mode qa|chat, /temp <x>, /topk <k>, /exit (или Ctrl+C два раза).
-Пример:
-  PYTHONPATH=src python -m nn_from_scratch.lab5.extra.chat \
-      --lm-dir outputs/lab5_lm --lora outputs/lab5_parrot --mode qa
-"""
 
 import argparse
 import json
@@ -103,7 +94,7 @@ def reply(model, bpe, prompt: str, mode: str, args, rng) -> str:
         rng=rng,
     )
     text = bpe.decode(out_ids)
-    # обрезаем возможный хвост служебных маркеров/инструкций
+
     text = text.replace("<eot>", "").replace("<bos>", " ")
     text = " ".join(text.split())
     return text

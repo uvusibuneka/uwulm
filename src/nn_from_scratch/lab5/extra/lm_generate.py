@@ -1,4 +1,4 @@
-"""Общие утилиты генерации для NanoGPT (претрейн-сэмплы и чат)."""
+
 
 import numpy as np
 
@@ -32,7 +32,7 @@ def bos_id_of(bpe: ByteLevelBPE) -> int:
 
 def sample_next(logits: np.ndarray, temperature: float, top_k: int,
                 rng) -> int:
-    """Сэмплирование следующего токена из логитов [-1] позиции."""
+
     if temperature != 1.0 and temperature > 0:
         logits = logits / temperature
     if top_k and top_k > 0 and top_k < len(logits):
@@ -56,13 +56,11 @@ def generate(
     eot_id: int | None = None,
     repeat_ids: tuple[int, ...] = (),
     loop_window: int = 0,
+    forbidden_ids: set[int] | None = None,
     rng=None,
 ) -> list[int]:
-    """Авторегрессивная генерация (граф пересоздаётся каждый шаг).
 
-    loop_window > 0 блокирует токены, уже встречавшиеся среди последних
-    loop_window сгенерированных, — убирает циклы вида "в 2015 году в 2007 году".
-    """
+
     xp = get_array_module()
     if rng is None:
         rng = np.random.default_rng(42)
@@ -78,6 +76,8 @@ def generate(
         for token_id in repeat_ids:
             if out and out[-1] == token_id:
                 next_logits[token_id] = -np.inf
+        if forbidden_ids:
+            next_logits[list(forbidden_ids)] = -np.inf
         token = sample_next(next_logits, temperature, top_k, rng)
         tokens.append(token)
         out.append(token)
@@ -87,10 +87,34 @@ def generate(
     return out
 
 
+def build_toxic_token_set(bpe: ByteLevelBPE, toxic_corpus_paths: list,
+                          min_freq: int = 3) -> set[int]:
+
+
+    from collections import Counter
+    from nn_from_scratch.lab5.extra.lm_corpus import EOT
+
+    toxic_counts: Counter = Counter()
+    for path in toxic_corpus_paths:
+        text = path.read_text(encoding="utf-8")
+
+        for doc in text.split(f"\n{EOT}\n"):
+            doc = doc.strip()
+            if len(doc) < 3:
+                continue
+            ids = bpe.encode(doc)
+            toxic_counts.update(ids)
+
+
+    toxic_ids = {tid for tid, cnt in toxic_counts.items() if cnt >= min_freq}
+    return toxic_ids
+
+
 def generate_text(model, bpe: ByteLevelBPE, prompt: str, max_new_tokens: int,
                   use_bos: bool = True, temperature: float = 1.0,
-                  top_k: int = 0, rng=None) -> str:
-    """Промпт -> текст; генерация до <eot> или max_new_tokens."""
+                  top_k: int = 0, forbidden_ids: set[int] | None = None,
+                  rng=None) -> str:
+
     prompt_ids = []
     if use_bos:
         prompt_ids.append(bos_id_of(bpe))
@@ -103,6 +127,7 @@ def generate_text(model, bpe: ByteLevelBPE, prompt: str, max_new_tokens: int,
         temperature=temperature,
         top_k=top_k,
         eot_id=eot_id,
+        forbidden_ids=forbidden_ids,
         rng=rng,
     )
     return bpe.decode(out_ids).replace("<eot>", "").strip()

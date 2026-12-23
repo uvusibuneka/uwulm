@@ -1,12 +1,5 @@
-"""Претрейн NanoGPT (next-token prediction) на русском LM-корпусе.
 
-Источники: 2ch/Пикабу (матерные и не только) + ru-Wikipedia + Кинопоиск.
-Артефакты: outputs/lab5_lm/{bpe.json, config.json, ckpt.npz, best_ckpt.npz, log.csv}.
 
-Пример:
-  PYTHONPATH=src python -m nn_from_scratch.lab5.extra.pretrain_lm --steps 4000
-  Лог в человекочитаемом виде, Ctrl+C graceful (веса сохраняются).
-"""
 
 import argparse
 import csv
@@ -63,7 +56,7 @@ def parse_args():
     parser.add_argument("--kinopoisk-reviews", type=int, default=40000)
     parser.add_argument("--skip-fetch", action="store_true",
                         help="Не докачивать источники, которых нет")
-    # архитектура
+
     parser.add_argument("--vocab-size", type=int, default=8192)
     parser.add_argument("--d-model", type=int, default=384)
     parser.add_argument("--n-heads", type=int, default=8)
@@ -71,7 +64,7 @@ def parse_args():
     parser.add_argument("--d-ff", type=int, default=1536)
     parser.add_argument("--context", type=int, default=256)
     parser.add_argument("--dropout", type=float, default=0.0)
-    # обучение
+
     parser.add_argument("--batch-size", type=int, default=24)
     parser.add_argument("--steps", type=int, default=16000)
     parser.add_argument("--lr", type=float, default=3e-3)
@@ -79,9 +72,11 @@ def parse_args():
     parser.add_argument("--warmup-steps", type=int, default=100)
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--grad-clip", type=float, default=1.0)
-    # данные
+
     parser.add_argument("--max-tokens", type=int, default=12_000_000)
     parser.add_argument("--comments-weight", type=int, default=3)
+    parser.add_argument("--toxic-repeat", type=int, default=1,
+                        help="во сколько раз дублировать токсичные реплики в comments-корпусе")
     parser.add_argument("--kinopoisk-weight", type=int, default=1)
     parser.add_argument("--bpe-sample-chars", type=int, default=4_000_000)
     parser.add_argument("--workers", type=int, default=16)
@@ -96,8 +91,6 @@ def parse_args():
     return parser.parse_args()
 
 
-# ------------------------------ корпус ------------------------------
-
 def ensure_corpus(args) -> dict[str, Path]:
     args.corpus_dir.mkdir(parents=True, exist_ok=True)
     if args.ok_archive is not None:
@@ -108,7 +101,8 @@ def ensure_corpus(args) -> dict[str, Path]:
 
     comments_path = args.corpus_dir / "comments.txt"
     if not comments_path.exists():
-        build_comments_corpus(args.csv, comments_path)
+        build_comments_corpus(args.csv, comments_path,
+                              toxic_repeat=args.toxic_repeat)
     paths["comments"] = comments_path
 
     wiki_path = args.corpus_dir / "wiki.txt"
@@ -118,7 +112,7 @@ def ensure_corpus(args) -> dict[str, Path]:
         elif args.wiki_source == "hf":
             try:
                 fetch_wikipedia_hf(wiki_path, max_docs=args.wiki_max_docs)
-            except Exception as exc:  # нет сети/библиотек — пробуем API
+            except Exception as exc:
                 print(f"wiki(hf): фетч не удался ({exc!r}); откатываюсь на API", flush=True)
                 fetch_wikipedia_ru(args.wiki_pages, wiki_path, workers=args.workers)
         else:
@@ -174,12 +168,11 @@ def ensure_bpe(args, corpus_paths: dict[str, Path]) -> ByteLevelBPE:
     bpe.save(bpe_path)
     del text, sample
     gc.collect()
-    return bpe  # для последующего использования
+    return bpe
 
-# ------------------------------ стрим ------------------------------
 
 def tokens_for_source(args, name: str, corpus_path: Path) -> np.ndarray:
-    """Закодированный поток отдельного источника, с кэшем .npy."""
+
     cache_dir = args.out_dir if name == "ok" else args.corpus_dir
     cache = cache_dir / f"{name}_tokens.npy"
     stat = corpus_path.stat()
@@ -209,7 +202,7 @@ def tokens_for_source(args, name: str, corpus_path: Path) -> np.ndarray:
 
 
 def build_stream(args, corpus_paths, bpe: ByteLevelBPE) -> np.ndarray:
-    """Стрим из перемешанных по источникам документов, кап по токенам."""
+
     eot_id = eot_id_of(bpe)
     weights = {
         "comments": args.comments_weight,
@@ -242,8 +235,6 @@ def build_stream(args, corpus_paths, bpe: ByteLevelBPE) -> np.ndarray:
     print(f"итоговый стрим: {len(stream)} токенов, {stream.nbytes / 2**20:.0f} МБ")
     return stream
 
-
-# ------------------------------ обучение ------------------------------
 
 def lr_at(step: int, args) -> float:
     if args.warmup_steps and step <= args.warmup_steps:
@@ -290,7 +281,7 @@ def main() -> int:
 
     corpus_paths = ensure_corpus(args)
     bpe = ensure_bpe(args, corpus_paths)
-    # фактический размер словаря: 256 байт + мержи + спец-токены
+
     vocab_size = bpe.actual_vocab_size
     stream = build_stream(args, corpus_paths, bpe)
     eot_id = eot_id_of(bpe)
