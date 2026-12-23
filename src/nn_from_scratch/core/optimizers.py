@@ -110,3 +110,39 @@ class AdamW(AdaGrad):
             p.data -= (self.lr * corrected_momentum /
                         (np.sqrt(corrected_g) + self.eps)
                           + self.lr * self.weight_decay * p.data)
+
+
+def newton_schulz(G, steps=5, eps=1e-7):
+    xp = get_array_module()
+    X = G.astype(xp.float32)
+    transposed = X.shape[0] > X.shape[1]
+    if transposed:
+        X = X.T
+    X = X / (xp.linalg.norm(X) + eps)
+    for _ in range(steps):
+        A = X @ X.T
+        B = -4.7750 * A + 2.0315 * (A @ A)
+        X = 3.4445 * X + B @ X
+    return X.T if transposed else X
+
+
+class Muon(Optimizer):
+    def __init__(self, params, lr=0.02, momentum=0.95, weight_decay=0.01):
+        super().__init__(params)
+        self.lr = lr
+        self.momentum = momentum
+        self.weight_decay = weight_decay
+        xp = get_array_module()
+        self.M = [xp.zeros_like(p.data, dtype=xp.float32) for p in self.params]
+
+    def step(self):
+        for i, p in enumerate(self.params):
+            if p.grad is None or p.grad.ndim != 2:
+                continue
+            G = p.grad.astype(self.M[i].dtype)
+            self.M[i] = self.momentum * self.M[i] + (1 - self.momentum) * G
+            update = (1 - self.momentum) * G + self.momentum * self.M[i]
+            update = newton_schulz(update)
+            scale = 0.2 * max(p.data.shape) ** 0.5
+            p.data *= 1 - self.lr * self.weight_decay
+            p.data -= self.lr * scale * update
