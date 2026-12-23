@@ -15,6 +15,7 @@ class Optimizer(ABC):
         for p in self.params:
             p.grad.fill(0)
 
+
 class SGD(Optimizer):
     def __init__(self, lr: float, params, weight_decay: float = 0.0):
         super().__init__(params)
@@ -30,6 +31,7 @@ class SGD(Optimizer):
             reg_grad = p.grad + self.weight_decay * p.data
             p.data -= self.lr * reg_grad
 
+
 class AdaGrad(SGD):
     def __init__(self, lr: float, params, eps: float = 1e-9, weight_decay: float = 0.0):
         super().__init__(lr, params, weight_decay)
@@ -37,7 +39,6 @@ class AdaGrad(SGD):
         self.eps = eps
         self.weight_decay = weight_decay
         self.G = [np.zeros_like(p.data) for p in self.params]
-        
 
     def step(self):
         np = get_array_module()
@@ -48,6 +49,7 @@ class AdaGrad(SGD):
             self.G[i] += reg_grad**2
             p.data -= self.lr * reg_grad / (np.sqrt(self.G[i]) + self.eps)
 
+
 class RMSProp(AdaGrad):
     def __init__(self, lr, params, weight_decay=0.0, eps=1e-9, beta_g=0.9):
         super().__init__(lr, params, eps, weight_decay)
@@ -57,13 +59,15 @@ class RMSProp(AdaGrad):
     def step(self):
         np = get_array_module()
         self.t += 1
+
         for i, p in enumerate(self.params):
             if p.grad is None:
                 continue
             reg_grad = p.grad + self.weight_decay * p.data
             self.G[i] = self.beta_g * self.G[i] + (1 - self.beta_g) * reg_grad**2
             p.data -= self.lr * reg_grad / (np.sqrt(self.G[i]) + self.eps)
-        
+
+
 class Adam(AdaGrad):
     def __init__(self, lr, params, weight_decay=0.0, eps=1e-9, beta_g=0.999, beta_m=0.9):
         super().__init__(lr, params, eps, weight_decay)
@@ -76,13 +80,14 @@ class Adam(AdaGrad):
     def step(self):
         np = get_array_module()
         self.t += 1
+
         for i, p in enumerate(self.params):
             if p.grad is None:
                 continue
             reg_grad = p.grad + self.weight_decay * p.data
             self.G[i] = self.beta_g * self.G[i] + (1 - self.beta_g) * reg_grad**2
             self.M[i] = self.beta_m * self.M[i] + (1 - self.beta_m) * reg_grad
-            corrected_momentum =  self.M[i] / (1 - self.beta_m**self.t)
+            corrected_momentum = self.M[i] / (1 - self.beta_m**self.t)
             corrected_g = self.G[i] / (1 - self.beta_g**self.t)
             p.data -= self.lr * corrected_momentum / (np.sqrt(corrected_g) + self.eps)
 
@@ -99,17 +104,19 @@ class AdamW(AdaGrad):
     def step(self):
         np = get_array_module()
         self.t += 1
+
         for i, p in enumerate(self.params):
             if p.grad is None:
                 continue
             grad = p.grad
             self.G[i] = self.beta_g * self.G[i] + (1 - self.beta_g) * grad**2
             self.M[i] = self.beta_m * self.M[i] + (1 - self.beta_m) * grad
-            corrected_momentum =  self.M[i] / (1 - self.beta_m**self.t)
+            corrected_momentum = self.M[i] / (1 - self.beta_m**self.t)
             corrected_g = self.G[i] / (1 - self.beta_g**self.t)
-            p.data -= (self.lr * corrected_momentum /
-                        (np.sqrt(corrected_g) + self.eps)
-                          + self.lr * self.weight_decay * p.data)
+            p.data -= (
+                self.lr * corrected_momentum / (np.sqrt(corrected_g) + self.eps)
+                + self.lr * self.weight_decay * p.data
+            )
 
 
 def newton_schulz(G, steps=5, eps=1e-7):
@@ -119,10 +126,12 @@ def newton_schulz(G, steps=5, eps=1e-7):
     if transposed:
         X = X.T
     X = X / (xp.linalg.norm(X) + eps)
+
     for _ in range(steps):
         A = X @ X.T
         B = -4.7750 * A + 2.0315 * (A @ A)
         X = 3.4445 * X + B @ X
+
     return X.T if transposed else X
 
 

@@ -17,10 +17,12 @@ def set_array_backend(name: str = "auto", mem_limit_gb: float | None = None):
             if device_count <= 0:
                 raise RuntimeError("CuPy is installed but no CUDA device is available")
             _cupy.cuda.Device(0).use()
+
             if mem_limit_gb is not None:
                 pool = _cupy.cuda.MemoryPool()
                 _cupy.cuda.set_allocator(pool.malloc)
                 pool.set_limit(size=int(mem_limit_gb * 1024**3))
+
             _xp = _cupy
             _name = "cupy"
             return _xp

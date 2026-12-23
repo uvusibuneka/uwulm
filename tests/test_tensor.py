@@ -18,6 +18,7 @@ def test_add():
     y = Tensor([4.0, 5.0, 6.0])
 
     out = (x + y).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -32,6 +33,7 @@ def test_add():
     )
 
     tout = (tx + ty).sum()
+
     tout.backward()
 
     assert_close(out.data, tout.detach().numpy())
@@ -40,13 +42,16 @@ def test_add():
 
 
 def test_add_broadcast():
-    x = Tensor([
-        [1.0, 2.0, 3.0],
-        [4.0, 5.0, 6.0],
-    ])
+    x = Tensor(
+        [
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0],
+        ]
+    )
     b = Tensor([10.0, 20.0, 30.0])
 
     out = (x + b).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -64,6 +69,7 @@ def test_add_broadcast():
     )
 
     tout = (tx + tb).sum()
+
     tout.backward()
 
     assert_close(x.grad, tx.grad.numpy())
@@ -75,6 +81,7 @@ def test_mul():
     y = Tensor([4.0, 5.0, 6.0])
 
     out = (x * y).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -89,6 +96,7 @@ def test_mul():
     )
 
     tout = (tx * ty).sum()
+
     tout.backward()
 
     assert_close(out.data, tout.detach().numpy())
@@ -97,13 +105,16 @@ def test_mul():
 
 
 def test_mul_broadcast():
-    x = Tensor([
-        [1.0, 2.0, 3.0],
-        [4.0, 5.0, 6.0],
-    ])
+    x = Tensor(
+        [
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0],
+        ]
+    )
     b = Tensor([2.0, 3.0, 4.0])
 
     out = (x * b).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -121,6 +132,7 @@ def test_mul_broadcast():
     )
 
     tout = (tx * tb).sum()
+
     tout.backward()
 
     assert_close(x.grad, tx.grad.numpy())
@@ -130,7 +142,8 @@ def test_mul_broadcast():
 def test_pow():
     x = Tensor([1.0, 2.0, 3.0])
 
-    out = (x ** 3).sum()
+    out = (x**3).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -139,7 +152,8 @@ def test_pow():
         requires_grad=True,
     )
 
-    tout = (tx ** 3).sum()
+    tout = (tx**3).sum()
+
     tout.backward()
 
     assert_close(out.data, tout.detach().numpy())
@@ -151,6 +165,7 @@ def test_div():
     y = Tensor([1.0, 2.0, 4.0])
 
     out = (x / y).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -165,6 +180,7 @@ def test_div():
     )
 
     tout = (tx / ty).sum()
+
     tout.backward()
 
     assert_close(x.grad, tx.grad.numpy())
@@ -175,6 +191,7 @@ def test_exp():
     x = Tensor([0.5, 1.0, 2.0])
 
     out = x.exp().sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -184,6 +201,7 @@ def test_exp():
     )
 
     tout = tx.exp().sum()
+
     tout.backward()
 
     assert_close(out.data, tout.detach().numpy())
@@ -194,6 +212,7 @@ def test_log():
     x = Tensor([0.5, 1.0, 2.0])
 
     out = x.log().sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -203,6 +222,7 @@ def test_log():
     )
 
     tout = tx.log().sum()
+
     tout.backward()
 
     assert_close(out.data, tout.detach().numpy())
@@ -210,12 +230,15 @@ def test_log():
 
 
 def test_sum_axis():
-    x = Tensor([
-        [1.0, 2.0, 3.0],
-        [4.0, 5.0, 6.0],
-    ])
+    x = Tensor(
+        [
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0],
+        ]
+    )
 
     out = x.sum(axis=1).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -228,18 +251,22 @@ def test_sum_axis():
     )
 
     tout = tx.sum(dim=1).sum()
+
     tout.backward()
 
     assert_close(x.grad, tx.grad.numpy())
 
 
 def test_sum_axis_keepdims():
-    x = Tensor([
-        [1.0, 2.0, 3.0],
-        [4.0, 5.0, 6.0],
-    ])
+    x = Tensor(
+        [
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0],
+        ]
+    )
 
     out = x.sum(axis=1, keepdims=True).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -252,6 +279,7 @@ def test_sum_axis_keepdims():
     )
 
     tout = tx.sum(dim=1, keepdim=True).sum()
+
     tout.backward()
 
     assert_close(x.grad, tx.grad.numpy())
@@ -261,6 +289,7 @@ def test_mean():
     x = Tensor([1.0, 2.0, 3.0, 4.0])
 
     out = x.mean()
+
     out.backward()
 
     tx = torch.tensor(
@@ -270,6 +299,7 @@ def test_mean():
     )
 
     tout = tx.mean()
+
     tout.backward()
 
     assert_close(out.data, tout.detach().numpy())
@@ -277,18 +307,23 @@ def test_mean():
 
 
 def test_matmul_2d():
-    a = Tensor([
-        [1.0, 2.0, 3.0],
-        [4.0, 5.0, 6.0],
-    ])
+    a = Tensor(
+        [
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0],
+        ]
+    )
 
-    b = Tensor([
-        [1.0, 2.0],
-        [3.0, 4.0],
-        [5.0, 6.0],
-    ])
+    b = Tensor(
+        [
+            [1.0, 2.0],
+            [3.0, 4.0],
+            [5.0, 6.0],
+        ]
+    )
 
     out = (a @ b).sum()
+
     out.backward()
 
     ta = torch.tensor(
@@ -303,6 +338,7 @@ def test_matmul_2d():
     )
 
     tout = (ta @ tb).sum()
+
     tout.backward()
 
     assert_close(out.data, tout.detach().numpy())
@@ -320,6 +356,7 @@ def test_matmul_batched():
     b = Tensor(b_data)
 
     out = (a @ b).sum()
+
     out.backward()
 
     ta = torch.tensor(
@@ -334,6 +371,7 @@ def test_matmul_batched():
     )
 
     tout = (ta @ tb).sum()
+
     tout.backward()
 
     assert_close(out.data, tout.detach().numpy())
@@ -345,6 +383,7 @@ def test_reshape():
     x = Tensor(np.arange(24.0).reshape(2, 3, 4))
 
     out = x.reshape(4, 6).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -354,6 +393,7 @@ def test_reshape():
     )
 
     tout = tx.reshape(4, 6).sum()
+
     tout.backward()
 
     assert_close(x.grad, tx.grad.numpy())
@@ -366,6 +406,7 @@ def test_transpose():
     x = Tensor(data)
 
     out = x.transpose(1, 2, 0).sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -375,6 +416,7 @@ def test_transpose():
     )
 
     tout = tx.permute(1, 2, 0).sum()
+
     tout.backward()
 
     assert_close(x.grad, tx.grad.numpy())
@@ -384,6 +426,7 @@ def test_getitem():
     x = Tensor([1.0, 2.0, 3.0, 4.0])
 
     out = x[[1, 1, 3]].sum()
+
     out.backward()
 
     tx = torch.tensor(
@@ -393,6 +436,7 @@ def test_getitem():
     )
 
     tout = tx[[1, 1, 3]].sum()
+
     tout.backward()
 
     assert_close(x.grad, tx.grad.numpy())
@@ -402,6 +446,7 @@ def test_same_tensor_used_twice():
     x = Tensor(3.0)
 
     loss = x * x
+
     loss.backward()
 
     assert_close(x.grad, np.array(6.0))
@@ -416,6 +461,7 @@ def test_branch_convergence():
     b = x * Tensor(4.0)
 
     loss = a + b
+
     loss.backward()
 
     assert_close(x.grad, np.array(7.0))
@@ -433,6 +479,7 @@ def test_cross_entropy():
 
     criterion = CrossEntropyLoss()
     loss = criterion.forward(logits, target)
+
     loss.backward()
 
     torch_logits = torch.tensor(

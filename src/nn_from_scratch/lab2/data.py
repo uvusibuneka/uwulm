@@ -15,15 +15,19 @@ def read_idx(path, offset):
 
 
 def load_mnist(path="./data/raw"):
-    X = np.concatenate([
-        read_idx(f"{path}/train-images-idx3-ubyte.gz", 16).reshape(-1, 784),
-        read_idx(f"{path}/t10k-images-idx3-ubyte.gz", 16).reshape(-1, 784),
-    ])
+    X = np.concatenate(
+        [
+            read_idx(f"{path}/train-images-idx3-ubyte.gz", 16).reshape(-1, 784),
+            read_idx(f"{path}/t10k-images-idx3-ubyte.gz", 16).reshape(-1, 784),
+        ]
+    )
 
-    y = np.concatenate([
-        read_idx(f"{path}/train-labels-idx1-ubyte.gz", 8),
-        read_idx(f"{path}/t10k-labels-idx1-ubyte.gz", 8),
-    ])
+    y = np.concatenate(
+        [
+            read_idx(f"{path}/train-labels-idx1-ubyte.gz", 8),
+            read_idx(f"{path}/t10k-labels-idx1-ubyte.gz", 8),
+        ]
+    )
 
     data = pd.DataFrame(X)
     data["class"] = y

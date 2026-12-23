@@ -49,4 +49,3 @@ class MNISTModel(Module):
 
     def embed(self, x):
         return self._features(x)
-    

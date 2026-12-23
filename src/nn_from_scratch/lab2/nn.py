@@ -10,9 +10,7 @@ class Conv2d(Module):
         self.padding = padding
         self.kernel_size = kernel_size
 
-        self._kernel_weights = Tensor(
-            2 * np.random.rand(kernel_size, kernel_size) - 1
-        )
+        self._kernel_weights = Tensor(2 * np.random.rand(kernel_size, kernel_size) - 1)
 
         self.bias = Tensor([2 * np.random.rand() - 1])
 
@@ -32,13 +30,11 @@ class Conv2d(Module):
         batch_idx = np.arange(batch)[:, None, None, None, None]
 
         rows = (
-            np.arange(oh)[None, :, None, None, None] * s
-            + np.arange(k)[None, None, None, :, None]
+            np.arange(oh)[None, :, None, None, None] * s + np.arange(k)[None, None, None, :, None]
         )
 
         cols = (
-            np.arange(ow)[None, None, :, None, None] * s
-            + np.arange(k)[None, None, None, None, :]
+            np.arange(ow)[None, None, :, None, None] * s + np.arange(k)[None, None, None, None, :]
         )
 
         patches = x[batch_idx, rows, cols]
@@ -68,13 +64,11 @@ class MaxPool2d(Module):
         batch_idx = np.arange(batch)[:, None, None, None, None]
 
         rows = (
-            np.arange(oh)[None, :, None, None, None] * s
-            + np.arange(k)[None, None, None, :, None]
+            np.arange(oh)[None, :, None, None, None] * s + np.arange(k)[None, None, None, :, None]
         )
 
         cols = (
-            np.arange(ow)[None, None, :, None, None] * s
-            + np.arange(k)[None, None, None, None, :]
+            np.arange(ow)[None, None, :, None, None] * s + np.arange(k)[None, None, None, None, :]
         )
 
         patches = x[batch_idx, rows, cols]

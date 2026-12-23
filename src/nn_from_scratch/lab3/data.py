@@ -10,7 +10,6 @@ TARGET_COLUMN = "Usage_kWh"
 
 
 class SequenceDataset(Dataset):
-
     def __init__(self, x: np.ndarray, y: np.ndarray | None = None):
         if y is not None and len(x) != len(y):
             raise ValueError("x and y must have the same length")
@@ -41,7 +40,9 @@ def cyclical(values, period):
     return np.sin(radians), np.cos(radians)
 
 
-def make_supervised_features(data: pd.DataFrame, contract_kwh: float) -> tuple[pd.DataFrame, pd.Series]:
+def make_supervised_features(
+    data: pd.DataFrame, contract_kwh: float
+) -> tuple[pd.DataFrame, pd.Series]:
     frame = data.copy()
     frame["hour"] = frame.index.hour + frame.index.minute / 60.0
     frame["dayofweek"] = frame.index.dayofweek
@@ -102,24 +103,31 @@ def circular_month_splits(index, train_months, max_folds):
         train_month_order = [months[(i + 1 + j) % len(months)] for j in range(train_months)]
         train_index = np.concatenate([np.flatnonzero(periods == m) for m in train_month_order])
         val_index = np.flatnonzero(periods == month)
-        yield train_index, val_index, {
-            "fold": i + 1,
-            "train_start": index[train_index[0]],
-            "train_end": index[train_index[-1]],
-            "val_start": index[val_index[0]],
-            "val_end": index[val_index[-1]],
-            "train_label": ",".join(map(str, train_month_order)),
-            "val_label": str(month),
-        }
+        yield (
+            train_index,
+            val_index,
+            {
+                "fold": i + 1,
+                "train_start": index[train_index[0]],
+                "train_end": index[train_index[-1]],
+                "val_start": index[val_index[0]],
+                "val_end": index[val_index[-1]],
+                "train_label": ",".join(map(str, train_month_order)),
+                "val_label": str(month),
+            },
+        )
 
 
 def make_sequence_arrays(features, target, row_order, context_length):
     ordered_features = features.iloc[row_order].to_numpy(dtype=np.float64)
     ordered_target = target.iloc[row_order].to_numpy(dtype=np.float64)
-    sequences = np.stack([
-        ordered_features[start + 1:start + context_length + 1]
-        for start in range(len(row_order) - context_length)
-    ])
+    sequences = np.stack(
+        [
+            ordered_features[start + 1 : start + context_length + 1]
+            for start in range(len(row_order) - context_length)
+        ]
+    )
+
     return sequences, ordered_target[context_length:], row_order[context_length:]
 
 
@@ -139,6 +147,7 @@ def standardize_fold(
     if target_std < 1e-12:
         target_std = 1.0
     y_scaled = (y - target_mean) / target_std
+
     return X_scaled, y_scaled, target_mean, target_std
 
 

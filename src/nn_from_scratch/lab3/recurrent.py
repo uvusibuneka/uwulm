@@ -107,7 +107,9 @@ class LSTM(Module):
             series = Tensor(series)
 
         if series.data.ndim != 3:
-            raise ValueError("LSTM expects input of shape (batch_size, sequence_length, input_size)")
+            raise ValueError(
+                "LSTM expects input of shape (batch_size, sequence_length, input_size)"
+            )
 
         batch_size, sequence_length, input_size = series.data.shape
         if input_size != self.input_size:
@@ -147,13 +149,11 @@ class BiLSTM(Module):
             raise ValueError(f"Expected input_size={self.input_size}, got {input_size}")
 
         forward_h = self.forward_lstm(series)
-        reversed_steps = [
-            series[:, sequence_length - 1 - t, :]
-            for t in range(sequence_length)
-        ]
+        reversed_steps = [series[:, sequence_length - 1 - t, :] for t in range(sequence_length)]
         reversed_series = Tensor.concatenate(
             [step.reshape(batch_size, 1, input_size) for step in reversed_steps],
             axis=1,
         )
         backward_h = self.backward_lstm(reversed_series)
+
         return Tensor.concatenate((forward_h, backward_h), axis=1)

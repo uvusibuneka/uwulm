@@ -25,17 +25,21 @@ def save_loss_plot(history: pd.DataFrame, path: Path, title: str):
 
 def save_overall_loss_plot(history: pd.DataFrame, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    summary = (
-        history
-        .groupby(["model", "epoch"])[["train_loss", "val_loss"]]
-        .mean()
-        .reset_index()
-    )
+    summary = history.groupby(["model", "epoch"])[["train_loss", "val_loss"]].mean().reset_index()
     plt.figure(figsize=(10, 6))
+
     for model in summary["model"].unique():
         model_history = summary[summary["model"] == model]
-        plt.plot(model_history["epoch"], model_history["train_loss"], linestyle="-", label=f"{model} train")
-        plt.plot(model_history["epoch"], model_history["val_loss"], linestyle="--", label=f"{model} val")
+        plt.plot(
+            model_history["epoch"],
+            model_history["train_loss"],
+            linestyle="-",
+            label=f"{model} train",
+        )
+        plt.plot(
+            model_history["epoch"], model_history["val_loss"], linestyle="--", label=f"{model} val"
+        )
+
     plt.xlabel("Epoch")
     plt.ylabel("MSE")
     plt.title("Recurrent CCV Training Curves")
@@ -60,16 +64,20 @@ def roc_points(y_true_binary, scores):
     tp = 0
     fp = 0
     last_score = None
+
     for label, score in zip(y_sorted, scores_sorted):
         if last_score is not None and score != last_score:
             tpr.append(tp / positives)
             fpr.append(fp / negatives)
             thresholds.append(float(last_score))
+
         if label == 1:
             tp += 1
         else:
             fp += 1
+
         last_score = score
+
     tpr.append(tp / positives)
     fpr.append(fp / negatives)
     thresholds.append(float(last_score) if last_score is not None else float("-inf"))
@@ -90,6 +98,7 @@ def save_roc_plot(predictions: pd.DataFrame, output_dir: Path, contract_kwh: flo
     y_binary = (predictions["true"].to_numpy(dtype=float) > contract_kwh).astype(int)
     roc_rows = []
     plt.figure(figsize=(7, 6))
+
     for column in [c for c in predictions.columns if c.startswith("pred_")]:
         fpr, tpr, thresholds = roc_points(y_binary, predictions[column].to_numpy(dtype=float))
         auc_value = auc_trapezoid(fpr, tpr)
@@ -104,6 +113,7 @@ def save_roc_plot(predictions: pd.DataFrame, output_dir: Path, contract_kwh: flo
             }
             for x, y, threshold in zip(fpr, tpr, thresholds)
         )
+
     plt.plot([0, 1], [0, 1], linestyle="--", color="black", alpha=0.5)
     plt.xlabel("False Positive Rate")
     plt.ylabel("True Positive Rate")
@@ -119,19 +129,34 @@ def save_roc_plot(predictions: pd.DataFrame, output_dir: Path, contract_kwh: flo
 def save_cv_plot(predictions, output_path):
     fig = go.Figure()
     columns = ["true"] + [c for c in predictions if c.startswith("pred_")]
+
     for column in columns:
-        fig.add_scatter(x=predictions["ccv_step"], y=predictions[column], mode="lines",
-                        name=column, customdata=predictions[["date_label", "fold", "val_label"]],
-                        hovertemplate="date=%{customdata[0]}<br>fold=%{customdata[1]}<br>"
-                                      "val=%{customdata[2]}<br>%{y:.3f}<extra></extra>")
-    fig.update_layout(title="Lab 3 validation predictions", xaxis_title="CCV step",
-                      yaxis_title="Usage_kWh", hovermode="x unified")
+        fig.add_scatter(
+            x=predictions["ccv_step"],
+            y=predictions[column],
+            mode="lines",
+            name=column,
+            customdata=predictions[["date_label", "fold", "val_label"]],
+            hovertemplate="date=%{customdata[0]}<br>fold=%{customdata[1]}<br>"
+            "val=%{customdata[2]}<br>%{y:.3f}<extra></extra>",
+        )
+
+    fig.update_layout(
+        title="Lab 3 validation predictions",
+        xaxis_title="CCV step",
+        yaxis_title="Usage_kWh",
+        hovermode="x unified",
+    )
     fig.write_html(output_path)
 
 
 def save_usage_plots(data, predictions, path):
     usage = data[TARGET_COLUMN]
-    for name, group in [("date", usage.index.date), ("month", usage.index.month), ("hour", usage.index.hour)]:
+    for name, group in [
+        ("date", usage.index.date),
+        ("month", usage.index.month),
+        ("hour", usage.index.hour),
+    ]:
         plt.figure(figsize=(10, 4))
         usage.groupby(group).mean().plot()
         plt.xlabel(name)
@@ -139,6 +164,7 @@ def save_usage_plots(data, predictions, path):
         plt.tight_layout()
         plt.savefig(path / f"usage_by_{name}.png", dpi=150)
         plt.close()
+
     for column in [c for c in predictions if c.startswith("pred_")]:
         plt.figure(figsize=(10, 4))
         plt.plot(predictions["ccv_step"], predictions["true"], label="true", alpha=0.7)

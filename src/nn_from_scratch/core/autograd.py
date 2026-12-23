@@ -30,7 +30,7 @@ def _binary_out_dtype(a, b):
 
 
 class Tensor:
-    def __init__(self, data = None):
+    def __init__(self, data=None):
         xp = get_array_module()
         self._prev = ()
         self._op = lambda: None
@@ -45,9 +45,11 @@ class Tensor:
         xp = get_array_module()
         result = Tensor(xp.asarray(self.data, dtype=dtype))
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
             self.grad += result.grad
+
         result._op = _backward
         return result
 
@@ -63,11 +65,13 @@ class Tensor:
         queue = deque([self])
         dependencies = {}
         visited = set()
+
         while queue:
             cur = queue.popleft()
             if cur in visited:
                 continue
             visited.add(cur)
+
             for p in cur._prev:
                 if p not in visited:
                     queue.append(p)
@@ -77,6 +81,7 @@ class Tensor:
         while queue:
             cur = queue.popleft()
             cur._op()
+
             for p in cur._prev:
                 dependencies[p] -= 1
                 if dependencies[p] == 0:
@@ -90,15 +95,16 @@ class Tensor:
         xp = get_array_module()
         out_dtype = _binary_out_dtype(self.data, other.data)
         result = Tensor(
-            xp.asarray(self.data, dtype=out_dtype)
-            + xp.asarray(other.data, dtype=out_dtype)
+            xp.asarray(self.data, dtype=out_dtype) + xp.asarray(other.data, dtype=out_dtype)
         )
         result._prev = (self, other)
+
         def _backward():
             xp = get_array_module()
             self_grad = result.grad
             while self_grad.ndim > self.data.ndim:
                 self_grad = self_grad.sum(axis=0)
+
             for axis, size in enumerate(self.data.shape):
                 if size == 1:
                     self_grad = self_grad.sum(axis=axis, keepdims=True)
@@ -106,16 +112,17 @@ class Tensor:
             other_grad = result.grad
             while other_grad.ndim > other.data.ndim:
                 other_grad = other_grad.sum(axis=0)
+
             for axis, size in enumerate(other.data.shape):
                 if size == 1:
                     other_grad = other_grad.sum(axis=axis, keepdims=True)
 
             self.grad += self_grad
             other.grad += other_grad
+
         result._op = _backward
         return result
 
-    
     # result = self * other
 
     # dL/dself  = dL/dresult * dresult/dself  = dL/dresult * other
@@ -125,15 +132,16 @@ class Tensor:
         xp = get_array_module()
         out_dtype = _binary_out_dtype(self.data, other.data)
         result = Tensor(
-            xp.asarray(self.data, dtype=out_dtype)
-            * xp.asarray(other.data, dtype=out_dtype)
+            xp.asarray(self.data, dtype=out_dtype) * xp.asarray(other.data, dtype=out_dtype)
         )
         result._prev = (self, other)
+
         def _backward():
             xp = get_array_module()
             self_grad = result.grad * _grad_operand(other.data)
             while self_grad.ndim > self.data.ndim:
                 self_grad = self_grad.sum(axis=0)
+
             for axis, size in enumerate(self.data.shape):
                 if size == 1:
                     self_grad = self_grad.sum(axis=axis, keepdims=True)
@@ -141,12 +149,14 @@ class Tensor:
             other_grad = result.grad * _grad_operand(self.data)
             while other_grad.ndim > other.data.ndim:
                 other_grad = other_grad.sum(axis=0)
+
             for axis, size in enumerate(other.data.shape):
                 if size == 1:
                     other_grad = other_grad.sum(axis=axis, keepdims=True)
 
             self.grad += self_grad
             other.grad += other_grad
+
         result._op = _backward
         return result
 
@@ -155,24 +165,22 @@ class Tensor:
 
     def __sub__(self, other):
         return self + (-other)
-        
+
     def __pow__(self, power):
         xp = get_array_module()
         result = Tensor(xp.asarray(self.data, dtype=self.data.dtype) ** power)
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
-            self.grad += (
-                power * 
-                _grad_operand(self.data) ** (power - 1) *
-                result.grad
-            )
+            self.grad += power * _grad_operand(self.data) ** (power - 1) * result.grad
+
         result._op = _backward
         return result
 
     def __truediv__(self, other):
         if isinstance(other, Tensor):
-            return self * (other ** -1)
+            return self * (other**-1)
         return self * (Tensor(other) ** -1)
 
     def exp(self):
@@ -182,20 +190,24 @@ class Tensor:
         src = xp.asarray(self.data, dtype=_compute_dtype(self.data))
         result = Tensor(xp.exp(src))
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
             self.grad += _grad_operand(result.data) * result.grad
+
         result._op = _backward
         return result
-    
+
     def log(self):
         xp = get_array_module()
         src = xp.asarray(self.data, dtype=_compute_dtype(self.data))
         result = Tensor(xp.log(src))
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
             self.grad += result.grad / _grad_operand(self.data)
+
         result._op = _backward
         return result
 
@@ -203,20 +215,17 @@ class Tensor:
         xp = get_array_module()
         # редукция считается в fp32/fp64, наружу отдаётся dtype источника
         src = xp.asarray(self.data, dtype=_compute_dtype(self.data))
-        result = Tensor(
-            xp.sum(src, axis=axis, keepdims=keepdims).astype(self.data.dtype)
-        )
+        result = Tensor(xp.sum(src, axis=axis, keepdims=keepdims).astype(self.data.dtype))
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
             grad = result.grad
             if axis is not None and not keepdims:
                 grad = xp.expand_dims(grad, axis=axis)
-            self.grad += xp.broadcast_to(
-                grad,
-                self.data.shape
-            )
-        result._op = _backward        
+            self.grad += xp.broadcast_to(grad, self.data.shape)
+
+        result._op = _backward
         return result
 
     def mean(self, axis=None, keepdims=False):
@@ -227,6 +236,7 @@ class Tensor:
             denom = 1
             for ax in axes:
                 denom *= self.data.shape[ax]
+
         return self.sum(axis=axis, keepdims=keepdims) / Tensor(denom)
 
     def tanh(self):
@@ -234,9 +244,11 @@ class Tensor:
         src = xp.asarray(self.data, dtype=_compute_dtype(self.data))
         result = Tensor(xp.tanh(src).astype(self.data.dtype))
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
             self.grad += (1 - _grad_operand(result.data) ** 2) * result.grad
+
         result._op = _backward
         return result
 
@@ -246,15 +258,18 @@ class Tensor:
         data = xp.where(mask, value, self.data)
         result = Tensor(data.astype(self.data.dtype))
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
             self.grad += xp.where(mask, 0.0, result.grad)
+
         result._op = _backward
         return result
 
     def __matmul__(self, other):
         xp = get_array_module()
         out_dtype = np.promote_types(self.data.dtype, other.data.dtype)
+
         if out_dtype == FP64:
             data = self.data @ other.data
         else:
@@ -262,8 +277,13 @@ class Tensor:
             a = xp.asarray(self.data, dtype=FP32)
             b = xp.asarray(other.data, dtype=FP32)
             data = (a @ b).astype(out_dtype)
+
         result = Tensor(data)
-        result._prev = (self, other,)
+        result._prev = (
+            self,
+            other,
+        )
+
         def _backward():
             xp = get_array_module()
             self_grad = result.grad @ _grad_operand(xp.swapaxes(other.data, -1, -2))
@@ -271,18 +291,21 @@ class Tensor:
 
             while self_grad.ndim > self.data.ndim:
                 self_grad = self_grad.sum(axis=0)
+
             for axis, size in enumerate(self.data.shape[:-2]):
                 if size == 1:
                     self_grad = self_grad.sum(axis=axis, keepdims=True)
 
             while other_grad.ndim > other.data.ndim:
                 other_grad = other_grad.sum(axis=0)
+
             for axis, size in enumerate(other.data.shape[:-2]):
                 if size == 1:
                     other_grad = other_grad.sum(axis=axis, keepdims=True)
 
             self.grad += self_grad
             other.grad += other_grad
+
         result._op = _backward
         return result
 
@@ -291,9 +314,11 @@ class Tensor:
         old_shape = self.data.shape
         result = Tensor(xp.reshape(self.data, shape))
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
             self.grad += xp.reshape(result.grad, old_shape)
+
         result._op = _backward
         return result
 
@@ -302,9 +327,11 @@ class Tensor:
         result = Tensor(xp.transpose(self.data, axes))
         result._prev = (self,)
         inverse_axes = _cpu_np.argsort(axes)
+
         def _backward():
             xp = get_array_module()
             self.grad += xp.transpose(result.grad, inverse_axes)
+
         result._op = _backward
         return result
 
@@ -312,12 +339,7 @@ class Tensor:
         xp = get_array_module()
         p = padding
 
-        result = Tensor(
-            xp.pad(
-                self.data,
-                ((p, p), (p, p))
-            )
-        )
+        result = Tensor(xp.pad(self.data, ((p, p), (p, p))))
 
         result._prev = (self,)
 
@@ -333,13 +355,7 @@ class Tensor:
 
     def max(self, axis=None, keepdims=False):
         xp = get_array_module()
-        result = Tensor(
-            xp.max(
-                self.data,
-                axis=axis,
-                keepdims=keepdims
-            )
-        )
+        result = Tensor(xp.max(self.data, axis=axis, keepdims=keepdims))
         result._prev = (self,)
 
         def _backward():
@@ -354,11 +370,7 @@ class Tensor:
             mask = self.data == max_values
             count = mask.sum(axis=axis, keepdims=True)
 
-            self.grad += (
-                mask
-                * xp.broadcast_to(grad, self.data.shape)
-                / count
-            )
+            self.grad += mask * xp.broadcast_to(grad, self.data.shape) / count
 
         result._op = _backward
         return result
@@ -366,9 +378,11 @@ class Tensor:
     def __getitem__(self, idx):
         result = Tensor(self.data[idx])
         result._prev = (self,)
+
         def _backward():
             xp = get_array_module()
             xp.add.at(self.grad, idx, result.grad)
+
         result._op = _backward
         return result
 
@@ -378,9 +392,11 @@ class Tensor:
         xp.add.at(data, idx, xp.asarray(value.data))
         result = Tensor(data)
         result._prev = (self, value)
+
         def _backward():
             self.grad += result.grad
             value.grad += result.grad[idx]
+
         result._op = _backward
         return result
 
@@ -390,16 +406,14 @@ class Tensor:
         tensors = tuple(tensors)
         out_dtype = np.result_type(*(t.data.dtype for t in tensors))
         result = Tensor(
-            xp.concatenate(
-                [xp.asarray(t.data, dtype=out_dtype) for t in tensors],
-                axis=axis
-            )
+            xp.concatenate([xp.asarray(t.data, dtype=out_dtype) for t in tensors], axis=axis)
         )
         result._prev = tensors
 
         def _backward():
             xp = get_array_module()
             start = 0
+
             for tensor in tensors:
                 width = tensor.data.shape[axis]
                 slices = [slice(None)] * result.grad.ndim
@@ -416,11 +430,7 @@ class CrossEntropyLoss:
         self.label_smoothing = float(label_smoothing)
         self.result = None
 
-    def forward(
-        self,
-        logits: Tensor,
-        target: np.ndarray
-    ) -> Tensor:
+    def forward(self, logits: Tensor, target: np.ndarray) -> Tensor:
         xp = get_array_module()
         if logits.data.ndim == 1:
             logits = logits.reshape(1, logits.data.shape[0])
@@ -432,10 +442,7 @@ class CrossEntropyLoss:
         logits = logits.to(_compute_dtype(logits.data))
         rows = xp.arange(logits.data.shape[0])
 
-        max_logits = logits.max(
-            axis=1,
-            keepdims=True
-        )
+        max_logits = logits.max(axis=1, keepdims=True)
 
         shifted = logits - max_logits
         log_probs = shifted - shifted.exp().sum(axis=1, keepdims=True).log()
@@ -444,8 +451,7 @@ class CrossEntropyLoss:
         if self.label_smoothing > 0.0:
             smooth = -log_probs.mean(axis=1)
             per_sample = (
-                Tensor(1.0 - self.label_smoothing) * nll
-                + Tensor(self.label_smoothing) * smooth
+                Tensor(1.0 - self.label_smoothing) * nll + Tensor(self.label_smoothing) * smooth
             )
         else:
             per_sample = nll

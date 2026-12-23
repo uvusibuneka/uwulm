@@ -20,9 +20,13 @@ class GCN(Module):
         h = Tensor(x)
         for layer in self.layers:
             h = layer(adjacency @ h).tanh()
-        pooled = Tensor.concatenate([
-            (h * mask).sum(axis=1) / mask.sum(axis=1),
-            h.masked_fill(mask.data == 0, -float("inf")).max(axis=1),
-            Tensor(features),
-        ], axis=1)
+        pooled = Tensor.concatenate(
+            [
+                (h * mask).sum(axis=1) / mask.sum(axis=1),
+                h.masked_fill(mask.data == 0, -float("inf")).max(axis=1),
+                Tensor(features),
+            ],
+            axis=1,
+        )
+
         return self.output(self.hidden(pooled).tanh())

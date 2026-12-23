@@ -24,9 +24,7 @@ class TabularDataset(Dataset):
         self.target = target.reset_index(drop=True)
 
         if len(self.data) != len(self.target):
-            raise ValueError(
-                "data and target must have the same length"
-            )
+            raise ValueError("data and target must have the same length")
 
     def __len__(self):
         return len(self.data)
@@ -44,9 +42,8 @@ class TabularDataset(Dataset):
                 self.target.iloc[key],
             )
 
-        raise TypeError(
-            f"Unsupported index type: {type(key)}"
-        )
+        raise TypeError(f"Unsupported index type: {type(key)}")
+
 
 class DataLoader:
     def __init__(self, dataset, batch_size, shuffle=False):
@@ -62,4 +59,4 @@ class DataLoader:
         if self.shuffle:
             np.random.shuffle(indices)
         for start in range(0, len(indices), self.batch_size):
-            yield self.dataset[indices[start:start + self.batch_size]]
+            yield self.dataset[indices[start : start + self.batch_size]]

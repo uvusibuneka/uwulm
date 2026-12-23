@@ -25,5 +25,5 @@ def corrupt(x, rng):
 def split_mnist(path, rng, max_train_samples):
     (images, labels), test = load_mnist(path)
     order = rng.permutation(len(images))
-    val, train = order[:5000], order[5000:5000 + max_train_samples]
+    val, train = order[:5000], order[5000 : 5000 + max_train_samples]
     return (images[train], labels[train]), (images[val], labels[val]), test

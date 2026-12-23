@@ -8,13 +8,12 @@ import numpy as np
 
 try:
     import regex
+
     GPT2_PAT = regex.compile(
         r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
     )
 except ImportError:
-    GPT2_PAT = re.compile(
-        r"'(?:[sdmt]|ll|ve|re)| ?[^\W\d_]+| ?\d+| ?[^\s\w]+|_+|\s+(?!\S)|\s+"
-    )
+    GPT2_PAT = re.compile(r"'(?:[sdmt]|ll|ve|re)| ?[^\W\d_]+| ?\d+| ?[^\s\w]+|_+|\s+(?!\S)|\s+")
 
 
 class ByteLevelBPE:
@@ -33,6 +32,7 @@ class ByteLevelBPE:
     def _merge(ids, pair, new_id):
         out = []
         i = 0
+
         while i < len(ids):
             if i < len(ids) - 1 and ids[i] == pair[0] and ids[i + 1] == pair[1]:
                 out.append(new_id)
@@ -40,6 +40,7 @@ class ByteLevelBPE:
             else:
                 out.append(ids[i])
                 i += 1
+
         return out
 
     def _register_special_tokens(self):
@@ -60,36 +61,43 @@ class ByteLevelBPE:
     def _encode_plain(self, text):
         chunks = GPT2_PAT.findall(text)
         out = []
+
         for chunk in chunks:
             ids = list(chunk.encode("utf-8"))
             ids = self._apply_merges(ids)
             out.extend(ids)
+
         return out
 
     def _encode_with_specials(self, text):
         pattern = "(" + "|".join(re.escape(t) for t in self.special_tokens) + ")"
         parts = re.split(pattern, text)
         out = []
+
         for part in parts:
             if part in self.special_to_id:
                 out.append(self.special_to_id[part])
             elif part:
                 out.extend(self._encode_plain(part))
+
         return out
 
     def _apply_merges(self, ids):
         while len(ids) >= 2:
             best_pair = None
             best_rank = None
+
             for i in range(len(ids) - 1):
                 pair = (ids[i], ids[i + 1])
                 rank = self.ranks.get(self.merges.get(pair))
+
                 if rank is not None and (best_rank is None or rank < best_rank):
                     best_rank = rank
                     best_pair = pair
             if best_pair is None:
                 break
             ids = self._merge(ids, best_pair, self.merges[best_pair])
+
         return ids
 
     def decode(self, ids):
@@ -99,6 +107,7 @@ class ByteLevelBPE:
                 continue
             if i in self.vocab:
                 parts.append(self.vocab[i])
+
         return b"".join(parts).decode("utf-8", errors="replace")
 
     @property
@@ -107,14 +116,17 @@ class ByteLevelBPE:
 
     def save(self, path):
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({
-                "merges": [[a, b, c] for (a, b), c in self.merges.items()],
-                "special_tokens": self.special_tokens,
-                "config": {
-                    "vocab_size": self.vocab_size,
-                    "min_frequency": self.min_frequency,
+            json.dump(
+                {
+                    "merges": [[a, b, c] for (a, b), c in self.merges.items()],
+                    "special_tokens": self.special_tokens,
+                    "config": {
+                        "vocab_size": self.vocab_size,
+                        "min_frequency": self.min_frequency,
+                    },
                 },
-            }, f)
+                f,
+            )
 
     @classmethod
     def load(cls, path):
@@ -125,16 +137,19 @@ class ByteLevelBPE:
             min_frequency=blob["config"]["min_frequency"],
             special_tokens=blob["special_tokens"],
         )
+
         for a, b, c in blob["merges"]:
             obj.merges[(a, b)] = c
             obj.ranks[c] = len(obj.ranks)
             obj.vocab[c] = obj.vocab[a] + obj.vocab[b]
+
         obj._register_special_tokens()
         return obj
 
-def train_fast_bpe(text: str, vocab_size: int = 8192,
-                   min_frequency: int = 2,
-                   special_tokens: tuple[str, ...] = ()) -> ByteLevelBPE:
+
+def train_fast_bpe(
+    text: str, vocab_size: int = 8192, min_frequency: int = 2, special_tokens: tuple[str, ...] = ()
+) -> ByteLevelBPE:
     chunk_counts = Counter(GPT2_PAT.findall(text))
     words = [tuple(chunk.encode("utf-8")) for chunk in chunk_counts]
     freqs = np.array(list(chunk_counts.values()), dtype=np.int64)
@@ -161,6 +176,7 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
 
     merges: list[tuple[int, int]] = []
     n_merges = max(0, vocab_size - 256)
+
     while len(merges) < n_merges and heap:
         neg_count, pair = heapq.heappop(heap)
         count = pair_counts.get(pair)
@@ -171,6 +187,7 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
 
         affected = pair_to_words.pop(pair, set())
         changed: set[tuple[int, int]] = set()
+
         for word_idx in affected:
             word = words[word_idx]
             freq = int(freqs[word_idx])
@@ -179,9 +196,11 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
             for p, occurrences in old_pairs.items():
                 pair_counts[p] -= freq * occurrences
                 changed.add(p)
+
             new_word = tuple(ByteLevelBPE._merge(word, pair, new_id))
             words[word_idx] = new_word
             new_pairs = Counter(word_pairs(new_word))
+
             for p, occurrences in new_pairs.items():
                 pair_counts[p] += freq * occurrences
                 changed.add(p)
@@ -190,19 +209,24 @@ def train_fast_bpe(text: str, vocab_size: int = 8192,
                 bucket = pair_to_words.get(p)
                 if bucket is not None:
                     bucket.discard(word_idx)
+
             for p in new_pairs:
                 pair_to_words.setdefault(p, set()).add(word_idx)
+
         del pair_counts[pair]
 
         for p in changed:
             resupply(p)
 
-    bpe = ByteLevelBPE(vocab_size=vocab_size, min_frequency=min_frequency,
-                       special_tokens=list(special_tokens))
+    bpe = ByteLevelBPE(
+        vocab_size=vocab_size, min_frequency=min_frequency, special_tokens=list(special_tokens)
+    )
+
     for i, pair in enumerate(merges):
         new_id = 256 + i
         bpe.merges[pair] = new_id
         bpe.ranks[new_id] = i
         bpe.vocab[new_id] = bpe.vocab[pair[0]] + bpe.vocab[pair[1]]
+
     bpe._register_special_tokens()
     return bpe

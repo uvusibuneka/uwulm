@@ -19,9 +19,7 @@ class Metric(ABC):
         pass
 
     def plot(self, path: str):
-        raise NotImplementedError(
-            f"{self.__class__.__name__} does not support plotting"
-        )
+        raise NotImplementedError(f"{self.__class__.__name__} does not support plotting")
 
     def __str__(self):
         return f"{self.__class__.__name__}: {self.compute():.4f}"
@@ -30,6 +28,7 @@ class Metric(ABC):
 # ---------------------------------------------------------------------------
 # Бинарные метрики (для lab1)
 # ---------------------------------------------------------------------------
+
 
 class BinaryMetric(Metric):
     def __init__(self):
@@ -153,6 +152,7 @@ class ROCCurve(Metric):
 # Многоклассовые метрики (для lab2 / MNIST)
 # ---------------------------------------------------------------------------
 
+
 class MulticlassConfusionMatrix(Metric):
     """Матрица неточностей K x K. Строки — истина, столбцы — предсказание."""
 
@@ -185,8 +185,11 @@ class MulticlassConfusionMatrix(Metric):
         for i in range(self.n_classes):
             for j in range(self.n_classes):
                 ax.text(
-                    j, i, str(cm[i, j]),
-                    ha="center", va="center",
+                    j,
+                    i,
+                    str(cm[i, j]),
+                    ha="center",
+                    va="center",
                     color="white" if cm[i, j] > cm.max() / 2 else "black",
                     fontsize=8,
                 )
@@ -343,12 +346,14 @@ class MulticlassROC(Metric):
 
         result = self.compute()
         plt.figure(figsize=(7, 6))
+
         for c in range(self.n_classes):
             plt.plot(
                 result["fpr"][c],
                 result["tpr"][c],
                 label=f"class {c} (AUC={result['auc_per_class'][c]:.3f})",
             )
+
         plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
         plt.xlabel("False Positive Rate")
         plt.ylabel("True Positive Rate")
@@ -361,4 +366,3 @@ class MulticlassROC(Metric):
     def __str__(self):
         r = self.compute()
         return f"macro AUC: {r['auc_macro']:.4f}"
-    

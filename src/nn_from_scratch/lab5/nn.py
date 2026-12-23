@@ -135,7 +135,9 @@ class MultiheadAttention(Module):
 class TokenEmbedding(Module):
     def __init__(self, vocab_size, d_model):
         np = get_array_module()
-        weights = np.random.normal(0.0, 1.0 / np.sqrt(d_model), size=(vocab_size, d_model)).astype(np.float32)
+        weights = np.random.normal(0.0, 1.0 / np.sqrt(d_model), size=(vocab_size, d_model)).astype(
+            np.float32
+        )
         weights[0] = 0.0
         self.W = Tensor(weights)
 

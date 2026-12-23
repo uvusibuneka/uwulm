@@ -22,13 +22,18 @@ class Experts(Module):
         rows = xp.arange(len(idx))[:, None]
         weights = self.softmax(scores[rows, chosen])
         routed = self.shared(real)
+
         for expert_id, expert in enumerate(self.experts):
             row, slot = xp.where(chosen == expert_id)
             if row.size:
                 output = expert(real[row]) * weights[row, slot].reshape(-1, 1)
                 routed = routed.scatter_add(row, output)
+
         fractions = xp.bincount(chosen.reshape(-1), minlength=4) / chosen.size
-        balance = (probabilities.mean(axis=0) * Tensor(fractions.astype(xp.float32))).sum() * Tensor(4.0)
+        balance = (
+            probabilities.mean(axis=0) * Tensor(fractions.astype(xp.float32))
+        ).sum() * Tensor(4.0)
+
         output = Tensor(xp.zeros_like(flat.data)).scatter_add(idx, routed)
         return output.reshape(*x.data.shape), balance
 
@@ -45,10 +50,12 @@ class Block(Module):
     def forward(self, x, mask):
         x = x + self.dropout(self.attention(self.attn_norm(x), padding_mask=~mask))
         h = self.ffn_norm(x)
+
         if self.sparse:
             h, balance = self.ffn(h, mask)
         else:
             h, balance = self.ffn(h), Tensor(0.0)
+
         return x + self.dropout(h), balance
 
 
@@ -72,18 +79,33 @@ class ToxicTransformer(Module):
         x = self.dropout(self.embedding(ids))
         states = [x]
         balance = Tensor(0.0)
+
         for block in self.blocks:
             x, aux = block(x, mask)
             balance = balance + aux
             states.append(x)
+
         states[-1] = self.norm(states[-1])
-        pooled = [Tensor.concatenate([(state * mask_t).sum(axis=1) / counts,
-                                      state.masked_fill(~mask[:, :, None], -1e9).max(axis=1)], axis=1)
-                  for state in states]
+        pooled = [
+            Tensor.concatenate(
+                [
+                    (state * mask_t).sum(axis=1) / counts,
+                    state.masked_fill(~mask[:, :, None], -1e9).max(axis=1),
+                ],
+                axis=1,
+            )
+            for state in states
+        ]
         h = self.hidden(Tensor.concatenate([*pooled, Tensor(features)], axis=1)).tanh()
+
         return self.output(self.dropout(h)), balance
 
     def muon_parameters(self):
-        return [parameter for block in self.blocks for parameter in block.parameters()
-                if parameter.data.ndim == 2 and min(parameter.data.shape) > 1
-                and (not block.sparse or parameter is not block.ffn.router.W)]
+        return [
+            parameter
+            for block in self.blocks
+            for parameter in block.parameters()
+            if parameter.data.ndim == 2
+            and min(parameter.data.shape) > 1
+            and (not block.sparse or parameter is not block.ffn.router.W)
+        ]

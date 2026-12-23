@@ -53,6 +53,7 @@ class Module(ABC):
                 children.append(param)
             if isinstance(param, (list, tuple)):
                 children.extend(p for p in param if isinstance(p, Module))
+
         return children
 
     def __call__(self, *args, **kwargs):

@@ -207,9 +207,7 @@ def test_adamw_matches_pytorch() -> None:
     ["sgd", "adagrad", "rmsprop", "adam", "adamw"],
 )
 def test_zero_grad(optimizer_name: str) -> None:
-    parameter = Tensor(
-        np.array([1.0, 2.0], dtype=np.float64)
-    )
+    parameter = Tensor(np.array([1.0, 2.0], dtype=np.float64))
     parameter.grad[...] = [3.0, 4.0]
 
     optimizers = {
@@ -248,4 +246,3 @@ def test_zero_grad(optimizer_name: str) -> None:
         parameter.grad,
         np.zeros_like(parameter.grad),
     )
-    

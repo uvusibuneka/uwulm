@@ -66,9 +66,11 @@ class GANVAE(Module):
         xp = get_array_module()
         mu, logvar = self.encoder(x)
         z = mu
+
         if sample:
             eps = Tensor(xp.random.standard_normal(mu.data.shape).astype(xp.float32))
             z = mu + (logvar * Tensor(0.5)).exp() * eps
+
         return self.generator(z), mu, logvar
 
 
@@ -94,14 +96,19 @@ def train_step(model, clean, noisy, opt_d, opt_vae):
     xp = get_array_module()
     real = Tensor(clean)
     reconstructed, mu, logvar = model(Tensor(noisy))
-    prior = model.generator(Tensor(xp.random.standard_normal((len(clean), LATENT_DIM)).astype(xp.float32)))
+    prior = model.generator(
+        Tensor(xp.random.standard_normal((len(clean), LATENT_DIM)).astype(xp.float32))
+    )
     restored, generated = sigmoid(reconstructed), sigmoid(prior)
     d = model.discriminator
     opt_d.zero_grad()
     real_loss = bce_logits(d(real), Tensor(1.0)).mean()
-    fake_loss = (bce_logits(d(Tensor(restored.data)), Tensor(0.0)).mean()
-                 + bce_logits(d(Tensor(generated.data)), Tensor(0.0)).mean()) * Tensor(0.5)
+    fake_loss = (
+        bce_logits(d(Tensor(restored.data)), Tensor(0.0)).mean()
+        + bce_logits(d(Tensor(generated.data)), Tensor(0.0)).mean()
+    ) * Tensor(0.5)
     d_loss = (real_loss + fake_loss) * Tensor(0.5)
+
     d_loss.backward()
     opt_d.step()
 
@@ -109,9 +116,11 @@ def train_step(model, clean, noisy, opt_d, opt_vae):
     opt_d.zero_grad()
     recon_loss = bce_logits(reconstructed, real).sum(axis=1).mean()
     kl_loss = (mu * mu + logvar.exp() - logvar - Tensor(1.0)).sum(axis=1).mean() * Tensor(0.5)
-    adv_loss = (bce_logits(d(restored), Tensor(1.0)).mean()
-                + bce_logits(d(generated), Tensor(1.0)).mean()) * Tensor(0.5)
+    adv_loss = (
+        bce_logits(d(restored), Tensor(1.0)).mean() + bce_logits(d(generated), Tensor(1.0)).mean()
+    ) * Tensor(0.5)
     total = recon_loss + Tensor(BETA) * kl_loss + Tensor(ADV_WEIGHT) * adv_loss
+
     total.backward()
     opt_vae.step()
     return np.array([float(v.data) for v in (total, recon_loss, kl_loss, adv_loss, d_loss)])

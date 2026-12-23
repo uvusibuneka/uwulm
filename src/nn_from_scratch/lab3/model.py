@@ -37,7 +37,9 @@ class UsageModel(Module):
             hidden_size=hidden_size,
         )
         recurrent_output_size = hidden_size * 2 if recurrent_type == "bilstm" else hidden_size
-        head_input_size = recurrent_output_size + input_size if skip_last_input else recurrent_output_size
+        head_input_size = (
+            recurrent_output_size + input_size if skip_last_input else recurrent_output_size
+        )
 
         self.head_hidden = Linear(
             in_features=head_input_size,
@@ -48,14 +50,19 @@ class UsageModel(Module):
             in_features=mlp_size,
             out_features=1,
         )
-        self.skip_output = Linear(
-            in_features=input_size,
-            out_features=1,
-        ) if skip_last_input and linear_residual else None
+        self.skip_output = (
+            Linear(
+                in_features=input_size,
+                out_features=1,
+            )
+            if skip_last_input and linear_residual
+            else None
+        )
 
     def forward(self, x):
         h = self.rnn(x)
         residual = None
+
         if self.skip_last_input:
             residual = x[:, -1, :]
             h = Tensor.concatenate((h, residual), axis=1)
@@ -66,4 +73,3 @@ class UsageModel(Module):
             y = y + self.skip_output(residual)
 
         return y
-    
