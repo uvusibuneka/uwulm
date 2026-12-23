@@ -2,19 +2,18 @@ import argparse
 import json
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import plotly.graph_objects as go
 from tqdm import tqdm
 
 from nn_from_scratch.core.autograd import Tensor
 from nn_from_scratch.core.datasets import DataLoader
 from nn_from_scratch.core.optimizers import Adam
-from nn_from_scratch.lab3.data import SequenceDataset
+from .data import (SequenceDataset, add_stitched_axis, circular_month_splits, load_steel_data,
+                   make_sequence_arrays, make_supervised_features, standardize_fold)
+from .plots import save_cv_plot, save_loss_plot, save_overall_loss_plot, save_roc_plot, save_usage_plots
 from nn_from_scratch.lab3.model import UsageModel
 
-TARGET_COLUMN = "Usage_kWh"
 MODELS = ("rnn", "gru", "lstm")
 
 
@@ -34,88 +33,6 @@ def parse_args():
     parser.add_argument("--no-progress", action="store_true")
     return parser.parse_args()
 
-def load_steel_data(path: Path) -> pd.DataFrame:
-    if not path.exists():
-        raise FileNotFoundError(f"Steel dataset was not found: {path}")
-
-    data = pd.read_csv(path)
-    data["date"] = pd.to_datetime(data["date"], dayfirst=True, errors="coerce")
-    data = data.dropna(subset=["date"]).sort_values("date").set_index("date")
-    return data
-
-def cyclical(values, period):
-    radians = 2.0 * np.pi * values / period
-    return np.sin(radians), np.cos(radians)
-
-def make_supervised_features(data: pd.DataFrame, contract_kwh: float) -> tuple[pd.DataFrame, pd.Series]:
-    frame = data.copy()
-    frame["hour"] = frame.index.hour + frame.index.minute / 60.0
-    frame["dayofweek"] = frame.index.dayofweek
-    frame["month"] = frame.index.month
-    frame["is_weekend"] = (frame["WeekStatus"].astype(str).str.lower() == "weekend").astype(float)
-
-    frame["hour_sin"], frame["hour_cos"] = cyclical(frame["hour"], 24.0)
-    frame["dow_sin"], frame["dow_cos"] = cyclical(frame["dayofweek"], 7.0)
-    frame["month_sin"], frame["month_cos"] = cyclical(frame["month"], 12.0)
-
-    for lag in (1, 2, 4, 8, 24, 96, 672):
-        frame[f"usage_lag_{lag}"] = frame[TARGET_COLUMN].shift(lag)
-
-    frame["contract_ratio_lag_1"] = frame["usage_lag_1"] / contract_kwh
-    frame["contract_margin_lag_1"] = 1.0 - frame["contract_ratio_lag_1"]
-    frame["contract_excess_lag_1"] = np.maximum(frame["contract_ratio_lag_1"] - 1.0, 0.0)
-
-    for window in (4, 24, 96, 672):
-        shifted = frame[TARGET_COLUMN].shift(1)
-        frame[f"usage_roll_mean_{window}"] = shifted.rolling(window).mean()
-        frame[f"usage_roll_std_{window}"] = shifted.rolling(window).std()
-
-    load_dummies = pd.get_dummies(frame["Load_Type"], prefix="load", dtype=float)
-    weekday_dummies = pd.get_dummies(frame["Day_of_week"], prefix="day", dtype=float)
-    frame = pd.concat([frame, load_dummies, weekday_dummies], axis=1)
-
-    feature_columns = [
-        "Lagging_Current_Reactive.Power_kVarh",
-        "Leading_Current_Reactive_Power_kVarh",
-        "CO2(tCO2)",
-        "Lagging_Current_Power_Factor",
-        "Leading_Current_Power_Factor",
-        "NSM",
-        "is_weekend",
-        "hour_sin",
-        "hour_cos",
-        "dow_sin",
-        "dow_cos",
-        "month_sin",
-        "month_cos",
-    ]
-    feature_columns += [column for column in frame.columns if column.startswith("usage_lag_")]
-    feature_columns += [column for column in frame.columns if column.startswith("usage_roll_")]
-    feature_columns += [column for column in frame.columns if column.startswith("contract_")]
-    feature_columns += [column for column in frame.columns if column.startswith("load_")]
-    feature_columns += [column for column in frame.columns if column.startswith("day_")]
-
-    supervised = frame[feature_columns + [TARGET_COLUMN]].dropna().copy()
-    return supervised[feature_columns], supervised[TARGET_COLUMN]
-
-def circular_month_splits(index, train_months, max_folds):
-    periods = index.to_period("M")
-    months = list(periods.unique().sort_values())
-    if train_months < 1 or train_months >= len(months):
-        raise ValueError("Training window must contain fewer months than the dataset.")
-    for i, month in enumerate(months[:max_folds]):
-        train_month_order = [months[(i + 1 + j) % len(months)] for j in range(train_months)]
-        train_index = np.concatenate([np.flatnonzero(periods == m) for m in train_month_order])
-        val_index = np.flatnonzero(periods == month)
-        yield train_index, val_index, {
-            "fold": i + 1,
-            "train_start": index[train_index[0]],
-            "train_end": index[train_index[-1]],
-            "val_start": index[val_index[0]],
-            "val_end": index[val_index[-1]],
-            "train_label": ",".join(map(str, train_month_order)),
-            "val_label": str(month),
-        }
 
 def regression_metrics(y_true, y_pred) -> dict:
     y_true = np.asarray(y_true, dtype=float)
@@ -153,135 +70,6 @@ def clip_grad_norm(parameters, max_norm: float):
                 parameter.grad *= scale
     return norm
 
-def make_sequence_arrays(features, target, row_order, context_length):
-    ordered_features = features.iloc[row_order].to_numpy(dtype=np.float64)
-    ordered_target = target.iloc[row_order].to_numpy(dtype=np.float64)
-    sequences = np.stack([
-        ordered_features[start + 1:start + context_length + 1]
-        for start in range(len(row_order) - context_length)
-    ])
-    return sequences, ordered_target[context_length:], row_order[context_length:]
-
-def standardize_fold(
-    X: pd.DataFrame,
-    y: pd.Series,
-    train_index: np.ndarray,
-) -> tuple[pd.DataFrame, pd.Series, float, float]:
-    train_features = X.iloc[train_index]
-    feature_mean = train_features.mean()
-    feature_std = train_features.std().replace(0.0, 1.0).fillna(1.0)
-    X_scaled = (X - feature_mean) / feature_std
-
-    y_train = y.iloc[train_index].to_numpy(dtype=np.float64)
-    target_mean = float(y_train.mean())
-    target_std = float(y_train.std())
-    if target_std < 1e-12:
-        target_std = 1.0
-    y_scaled = (y - target_mean) / target_std
-    return X_scaled, y_scaled, target_mean, target_std
-
-def save_loss_plot(history: pd.DataFrame, path: Path, title: str):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    plt.figure(figsize=(8, 5))
-    plt.plot(history["epoch"], history["train_loss"], label="train")
-    plt.plot(history["epoch"], history["val_loss"], label="validation")
-    plt.xlabel("Epoch")
-    plt.ylabel("MSE")
-    plt.title(title)
-    plt.grid(alpha=0.3)
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(path, dpi=150)
-    plt.close()
-
-def save_overall_loss_plot(history: pd.DataFrame, path: Path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    summary = (
-        history
-        .groupby(["model", "epoch"])[["train_loss", "val_loss"]]
-        .mean()
-        .reset_index()
-    )
-    plt.figure(figsize=(10, 6))
-    for model in summary["model"].unique():
-        model_history = summary[summary["model"] == model]
-        plt.plot(model_history["epoch"], model_history["train_loss"], linestyle="-", label=f"{model} train")
-        plt.plot(model_history["epoch"], model_history["val_loss"], linestyle="--", label=f"{model} val")
-    plt.xlabel("Epoch")
-    plt.ylabel("MSE")
-    plt.title("Recurrent CCV Training Curves")
-    plt.grid(alpha=0.3)
-    plt.legend(ncol=2, fontsize=8)
-    plt.tight_layout()
-    plt.savefig(path, dpi=150)
-    plt.close()
-
-def roc_points(y_true_binary, scores):
-    y_true_binary = np.asarray(y_true_binary, dtype=int)
-    scores = np.asarray(scores, dtype=float)
-    order = np.argsort(-scores)
-    y_sorted = y_true_binary[order]
-    scores_sorted = scores[order]
-    positives = max(int(y_sorted.sum()), 1)
-    negatives = max(int(len(y_sorted) - y_sorted.sum()), 1)
-    tpr = [0.0]
-    fpr = [0.0]
-    thresholds = [float("inf")]
-    tp = 0
-    fp = 0
-    last_score = None
-    for label, score in zip(y_sorted, scores_sorted):
-        if last_score is not None and score != last_score:
-            tpr.append(tp / positives)
-            fpr.append(fp / negatives)
-            thresholds.append(float(last_score))
-        if label == 1:
-            tp += 1
-        else:
-            fp += 1
-        last_score = score
-    tpr.append(tp / positives)
-    fpr.append(fp / negatives)
-    thresholds.append(float(last_score) if last_score is not None else float("-inf"))
-    return np.asarray(fpr), np.asarray(tpr), np.asarray(thresholds)
-
-def auc_trapezoid(fpr, tpr):
-    order = np.argsort(fpr)
-    sorted_fpr = fpr[order]
-    sorted_tpr = tpr[order]
-    widths = np.diff(sorted_fpr)
-    heights = (sorted_tpr[:-1] + sorted_tpr[1:]) * 0.5
-    return float(np.sum(widths * heights))
-
-def save_roc_plot(predictions: pd.DataFrame, output_dir: Path, contract_kwh: float):
-    output_dir.mkdir(parents=True, exist_ok=True)
-    y_binary = (predictions["true"].to_numpy(dtype=float) > contract_kwh).astype(int)
-    roc_rows = []
-    plt.figure(figsize=(7, 6))
-    for column in [c for c in predictions.columns if c.startswith("pred_")]:
-        fpr, tpr, thresholds = roc_points(y_binary, predictions[column].to_numpy(dtype=float))
-        auc_value = auc_trapezoid(fpr, tpr)
-        plt.plot(fpr, tpr, label=f"{column} AUC={auc_value:.3f}")
-        roc_rows.extend(
-            {
-                "model": column.removeprefix("pred_"),
-                "fpr": float(x),
-                "tpr": float(y),
-                "threshold": float(threshold),
-                "auc": auc_value,
-            }
-            for x, y, threshold in zip(fpr, tpr, thresholds)
-        )
-    plt.plot([0, 1], [0, 1], linestyle="--", color="black", alpha=0.5)
-    plt.xlabel("False Positive Rate")
-    plt.ylabel("True Positive Rate")
-    plt.title(f"ROC for high-load event Usage_kWh > {contract_kwh:g}")
-    plt.grid(alpha=0.3)
-    plt.legend(fontsize=8)
-    plt.tight_layout()
-    plt.savefig(output_dir / "roc_curve.png", dpi=150)
-    plt.close()
-    pd.DataFrame(roc_rows).to_csv(output_dir / "roc_curve.csv", index=False)
 
 def train_model(name, x_train, y_train, x_val, y_val, args, fold):
     np.random.seed(42 + fold)
@@ -403,45 +191,6 @@ def add_weighted_ensemble(
     fold_metrics = pd.concat([fold_metrics, pd.DataFrame(weighted_rows)], ignore_index=True)
     return fold_metrics, predictions, weights
 
-def add_stitched_axis(predictions: pd.DataFrame) -> pd.DataFrame:
-    stitched = predictions.sort_values(["fold", "date"]).reset_index(drop=True).copy()
-    stitched["ccv_step"] = np.arange(len(stitched), dtype=int)
-    stitched["date_label"] = stitched["date"].astype(str)
-    return stitched
-
-def save_cv_plot(predictions, output_path):
-    fig = go.Figure()
-    columns = ["true"] + [c for c in predictions if c.startswith("pred_")]
-    for column in columns:
-        fig.add_scatter(x=predictions["ccv_step"], y=predictions[column], mode="lines",
-                        name=column, customdata=predictions[["date_label", "fold", "val_label"]],
-                        hovertemplate="date=%{customdata[0]}<br>fold=%{customdata[1]}<br>"
-                                      "val=%{customdata[2]}<br>%{y:.3f}<extra></extra>")
-    fig.update_layout(title="Lab 3 validation predictions", xaxis_title="CCV step",
-                      yaxis_title="Usage_kWh", hovermode="x unified")
-    fig.write_html(output_path)
-
-
-def save_usage_plots(data, predictions, path):
-    usage = data[TARGET_COLUMN]
-    for name, group in [("date", usage.index.date), ("month", usage.index.month), ("hour", usage.index.hour)]:
-        plt.figure(figsize=(10, 4))
-        usage.groupby(group).mean().plot()
-        plt.xlabel(name)
-        plt.ylabel(TARGET_COLUMN)
-        plt.tight_layout()
-        plt.savefig(path / f"usage_by_{name}.png", dpi=150)
-        plt.close()
-    for column in [c for c in predictions if c.startswith("pred_")]:
-        plt.figure(figsize=(10, 4))
-        plt.plot(predictions["ccv_step"], predictions["true"], label="true", alpha=0.7)
-        plt.plot(predictions["ccv_step"], predictions[column], label=column, alpha=0.7)
-        plt.xlabel("CCV step")
-        plt.ylabel(TARGET_COLUMN)
-        plt.legend()
-        plt.tight_layout()
-        plt.savefig(path / f"pred_vs_true_{column}.png", dpi=150)
-        plt.close()
 
 def main():
     args = parse_args()
