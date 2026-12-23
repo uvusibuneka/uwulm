@@ -1,90 +1,51 @@
 # Lab 3 — регрессия Steel Industry `Usage_kWh`
 
-Датасет: `data/raw/Steel_industry_data.csv` (15-минутные замеры за 2018 год). Цель — предсказать `Usage_kWh` по окну истории. Сравнение рекуррентных ячеек RNN / GRU / LSTM (+BiLSTM в коде) со скользящей кросс-валидацией по месяцам.
+Датасет `data/raw/Steel_industry_data.csv` содержит 15-минутные замеры за 2018 год. Три рекуррентные модели (RNN/RMLP, GRU, LSTM) сравниваются по MSE, RMSE, MAE и R².
 
-Запуски:
-
-```bash
-uv run lab_3            # EDA-визуализация датасета
-uv run lab_3_recurrent  # одиночный прогон UsageModel
-uv run lab_3_cv         # скользящая CV + ансамбль (основной результат)
-```
-
-## Файлы
-
-| Файл | Назначение |
-|---|---|
-| `src/nn_from_scratch/lab3/model.py` | `UsageModel`: `RNN/GRU/LSTM/BiLSTM(input→hidden)` → конкат последнего входа (`skip_last_input`) → `Linear→tanh→Linear→1` + опциональный линейный residual |
-| `src/nn_from_scratch/lab3/recurrent.py` | Ячейки `RNN`, `GRU`, `LSTM`, `BiLSTM` на `Linear`+`Tensor` |
-| `src/nn_from_scratch/lab3/data.py` | `TimeSeriesDataset` (скользящее окно), `CircularTimeSeriesSplit`, `SequenceDataset` (готовые numpy-массивы для CV-цикла) |
-| `src/nn_from_scratch/lab3/train.py` | Одиночное обучение `UsageModel`: Adam(lr=1e-3), MSE, clip 5.0, 40 эпох, patience 7 |
-| `src/nn_from_scratch/lab3/cv.py` | Скользящая CV по месяцам, инженерия лагов (1/2/4/8/24/96/672) + roll mean/std + цикличные признаки, обучение rnn/gru/lstm на каждом фолде, взвешенный ансамбль `1/RMSE`, ROC по бинаризации `Usage > contract` |
-| `src/nn_from_scratch/lab3/visualize.py` | EDA без обучения: агрегаты hourly/daily/monthly, plotly-панели + matplotlib-обзор |
-
-## Лучший конфиг (победный прогон)
+## Запуск
 
 ```bash
-uv run lab_3_cv --data data/raw/Steel_industry_data.csv \
-  --output-dir outputs/lab3_honest_rnn_gru_lstm_12fold \
-  --train-months 11 --val-months 1 --step-months 1 --max-folds 12 \
-  --models rnn gru lstm --context-length 8 --hidden-size 24 --mlp-size 64 \
-  --epochs 20 --batch-size 1024 --lr 0.003 --patience 5 \
-  --no-linear-residual --no-initialize-skip-linear --contract-kwh 150 --progress
+uv run lab_3
 ```
 
-## Лучшие метрики (`outputs/lab3_honest_rnn_gru_lstm_12fold/sliding_window_metrics_summary.csv`)
+По умолчанию используются параметры лучшего сохраненного прогона: 12 фолдов, 11 обучающих месяцев, один валидационный месяц, окно длиной 8, 24 скрытых нейрона, MLP 64, Adam с lr 0.003, batch size 1024, 20 эпох и patience 5. Результаты нового прогона сохраняются в `outputs/lab3`. Ранее сохраненные результаты остаются в `outputs/lab3_honest_rnn_gru_lstm_12fold`.
 
-| Модель | MAE | RMSE | R² |
-|---|---|---|---|
-| **ensemble_weighted** | **1.864** | **2.864** | **0.99234** |
-| ensemble_mean | 1.874 | 2.877 | 0.99227 |
-| lstm | 2.022 | 2.993 | 0.99161 |
-| rnn | 2.276 | 3.326 | 0.98964 |
-| gru | 2.362 | 3.436 | 0.98897 |
+`train.py` выполняет полный цикл от подготовки признаков до обучения, сравнения моделей и построения графиков. В `data.py` содержится датасет готовых последовательностей, в `recurrent.py` — реализация рекуррентных ячеек, в `model.py` — модель регрессии.
 
-Худший фолд взвешенного ансамбля — январь 2018 (R² 0.98965); все месяцы ≥ 0.9896.
+Используются лаги 1, 2, 4, 8, 24, 96, 672, скользящие средние и стандартные отклонения, циклические временные признаки и доступные измерения на текущем шаге. Нормализация вычисляется по обучающей части каждого фолда. Целевая величина текущего шага исключена из входных признаков. Круговая кросс-валидация оценивает восстановление `Usage_kWh` в выделенном месяце с использованием остальных месяцев, включая последующие, и не является тестом прогнозирования полностью неизвестного будущего периода. Взвешенный ансамбль использует обратные средние RMSE отдельных моделей на этих же фолдах.
 
-## Графики (из победного прогона)
+## Сохраненные метрики 12-фолдового прогона
 
-- `outputs/lab3_honest_rnn_gru_lstm_12fold/training_loss_curve.png` — loss по эпохам:
+| Модель | MAE | MSE | RMSE | R² |
+|---|---:|---:|---:|---:|
+| ensemble_weighted | 1.864 | 8.473 | 2.864 | 0.99234 |
+| ensemble_mean | 1.874 | 8.555 | 2.877 | 0.99227 |
+| lstm | 2.022 | 9.239 | 2.993 | 0.99161 |
+| rnn | 2.276 | 11.423 | 3.326 | 0.98964 |
+| gru | 2.362 | 12.371 | 3.436 | 0.98897 |
+
+LSTM дала самый низкий RMSE среди отдельных моделей. Взвешенный ансамбль снизил среднюю ошибку еще на 0.129 кВт·ч относительно LSTM.
+
+## Артефакты
+
+`sliding_window_metrics_summary.csv` содержит сводные метрики, `sliding_window_fold_metrics.csv` — результаты каждого фолда, `sliding_window_predictions.csv` — прогнозы, `sliding_window_predictions.html` — интерактивный график, `training_log.csv` — MSE по эпохам, `roc_curve.csv` — ROC для события `Usage_kWh > 150`. По каждому фолду сохраняются веса, история и кривые обучения в `models`, `logs` и `plots`.
+
+Графики сохраненного прогона:
 
 ![loss](outputs/lab3_honest_rnn_gru_lstm_12fold/training_loss_curve.png)
 
-- `outputs/lab3_honest_rnn_gru_lstm_12fold/roc_curve.png` — ROC high-load классификации (`Usage > contract`):
-
 ![roc](outputs/lab3_honest_rnn_gru_lstm_12fold/roc_curve.png)
-
-- `outputs/lab3_honest_rnn_gru_lstm_12fold/sliding_window_predictions.html` — интерактивные предсказания по фолдам.
-- `outputs/lab3_honest_rnn_gru_lstm_12fold/plots/` — per-fold кривые; `logs/` — history CSV каждого фолда.
-
-Профили потребления (`plots/` победного прогона):
-
-- средний `Usage_kWh` по датам:
 
 ![by-date](outputs/lab3_honest_rnn_gru_lstm_12fold/plots/usage_by_date.png)
 
-- средний `Usage_kWh` по месяцам:
-
 ![by-month](outputs/lab3_honest_rnn_gru_lstm_12fold/plots/usage_by_month.png)
-
-- средний `Usage_kWh` по часам суток:
 
 ![by-hour](outputs/lab3_honest_rnn_gru_lstm_12fold/plots/usage_by_hour.png)
 
-Предсказания каждой модели против реальных данных (весь год, склейка валидационных фолдов):
-
-- RNN:
-
 ![rnn](outputs/lab3_honest_rnn_gru_lstm_12fold/plots/pred_vs_true_pred_rnn.png)
-
-- GRU:
 
 ![gru](outputs/lab3_honest_rnn_gru_lstm_12fold/plots/pred_vs_true_pred_gru.png)
 
-- LSTM:
-
 ![lstm](outputs/lab3_honest_rnn_gru_lstm_12fold/plots/pred_vs_true_pred_lstm.png)
-
-- Взвешенный ансамбль:
 
 ![ens](outputs/lab3_honest_rnn_gru_lstm_12fold/plots/pred_vs_true_pred_ensemble_weighted.png)
