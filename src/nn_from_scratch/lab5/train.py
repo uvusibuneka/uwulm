@@ -114,13 +114,13 @@ def save_results(path, frame, scores, cutoff, history):
     return metrics
 
 
-def fit(args, frames, features, size, sparse):
+def fit(args, frames, features, size):
     xp = get_array_module()
     xp.random.seed(42)
     rng = np.random.default_rng(42)
-    path = args.output_dir / f'{size}-{ "moe" if sparse else "dense" }'
+    path = args.output_dir / f'{size}-moe'
     path.mkdir(parents=True, exist_ok=True)
-    with mlflow.start_run(run_name=path.name):
+    with mlflow.start_run(run_name=f'{path.name}-lr-half'):
         bpe = train_fast_bpe('\n'.join(frames[0].text), vocab_size=size, special_tokens=())
         bpe.save(path / 'bpe.json')
         arrays = []
@@ -128,33 +128,38 @@ def fit(args, frames, features, size, sparse):
             tokens, mean, truncated = encode(bpe, frame, args.max_length)
             arrays.append((tokens, lexical, frame.label.to_numpy()))
             mlflow.log_metrics({f'{part}_mean_tokens': float(mean), f'{part}_truncated': float(truncated)})
-        model = ToxicTransformer(bpe.actual_vocab_size + 1, args.width, sparse, features[0].shape[1])
+        model = ToxicTransformer(bpe.actual_vocab_size + 1, args.width, True, features[0].shape[1])
         params = model.parameters()
         muon_params = model.muon_parameters()
-        muon = Muon(muon_params, lr=0.005)
-        adam = AdamW(0.001, [p for p in params if all(p is not m for m in muon_params)])
+        muon_lr, adam_lr = 0.0025, 0.0005
+        muon = Muon(muon_params, lr=muon_lr)
+        adam = AdamW(adam_lr, [p for p in params if all(p is not m for m in muon_params)])
         criterion = CrossEntropyLoss(label_smoothing=0.02)
         mlflow.log_params(vars(args) | {'vocab_size': size, 'actual_vocab_size': len(bpe.vocab),
-                                        'moe': sparse, 'parameters': sum(p.data.size for p in params)})
+                                        'moe': True, 'muon_lr': muon_lr, 'adam_lr': adam_lr,
+                                        'parameters': sum(p.data.size for p in params)})
         x, f, y = arrays[0]
         history, best, best_state, cutoff = [], -1, None, 0.5
         for epoch in range(args.epochs):
             factor = min((epoch + 1) / 2, 1) * (0.1 + 0.9 * (1 + np.cos(np.pi * epoch / args.epochs)) / 2)
-            muon.lr, adam.lr = 0.005 * factor, 0.001 * factor
+            muon.lr, adam.lr = muon_lr * factor, adam_lr * factor
             model.train()
-            losses = []
+            losses, objectives = [], []
             for index in np.array_split(rng.permutation(len(y)), int(np.ceil(len(y) / args.batch_size))):
                 model.zero_grad()
                 logits, balance = model(xp.asarray(x[index]), xp.asarray(f[index]))
-                loss = criterion(logits, y[index]) + Tensor(0.01) * balance
+                classification_loss = criterion(logits, y[index])
+                loss = classification_loss + Tensor(0.01) * balance
                 loss.backward()
                 muon.step()
                 adam.step()
-                losses.append(float(loss.data) * len(index))
+                losses.append(float(classification_loss.data) * len(index))
+                objectives.append(float(loss.data) * len(index))
             val_loss, val_scores = evaluate(model, arrays[1], criterion, args.batch_size)
             candidate = threshold(arrays[1][2], val_scores)
             f1 = f1_score(arrays[1][2], val_scores >= candidate, average='macro')
-            row = {'train_loss': sum(losses) / len(y), 'val_loss': val_loss, 'val_macro_f1': f1,
+            row = {'train_loss': sum(losses) / len(y), 'train_objective': sum(objectives) / len(y),
+                   'val_loss': val_loss, 'val_macro_f1': f1,
                    'muon_lr': muon.lr, 'adam_lr': adam.lr}
             history.append(row)
             mlflow.log_metrics(row, step=epoch)
@@ -171,7 +176,7 @@ def fit(args, frames, features, size, sparse):
         mlflow.log_metrics(metrics | {'best_val_macro_f1': best})
         mlflow.log_artifact(str(args.output_dir / "lexical.pkl"))
         mlflow.log_artifact(str(args.output_dir / "splits.csv"))
-        (path / "config.json").write_text(json.dumps({"width": args.width, "moe": sparse, "max_length": args.max_length, "vocab_size": bpe.actual_vocab_size + 1, "lexical_analyzer": "char", "lexical_ngram_range": [3, 5], "lexical_folds": 5, "split_seed": 42}, indent=2))
+        (path / "config.json").write_text(json.dumps({"width": args.width, "moe": True, "max_length": args.max_length, "vocab_size": bpe.actual_vocab_size + 1, "lexical_analyzer": "char", "lexical_ngram_range": [3, 5], "lexical_folds": 5, "split_seed": 42, "muon_lr": muon_lr, "adam_lr": adam_lr}, indent=2))
         mlflow.log_artifacts(str(path))
         return best, metrics
 
@@ -181,7 +186,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--data', type=Path, default=Path('data/raw/russian_comments_from_2ch_pikabu.csv'))
     parser.add_argument('--output-dir', type=Path, default=Path('outputs/lab5'))
-    parser.add_argument('--vocab-sizes', nargs='+', type=int, default=[2048, 4096])
+    parser.add_argument('--vocab-size', type=int, default=4096)
     parser.add_argument('--epochs', type=int, default=10)
     parser.add_argument('--batch-size', type=int, default=64)
     parser.add_argument('--width', type=int, default=32)
@@ -199,9 +204,7 @@ def main():
     with open(args.output_dir / 'lexical.pkl', 'wb') as file:
         pickle.dump(lexical, file)
     mlflow.set_experiment('lab5-toxic-transformer')
-    candidates = [(fit(args, frames, features, size, False)[0], size) for size in args.vocab_sizes]
-    best_size = max(candidates)[1]
-    fit(args, frames, features, best_size, True)
+    fit(args, frames, features, args.vocab_size)
 
 
 if __name__ == '__main__':
