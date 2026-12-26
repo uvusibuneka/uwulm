@@ -4,50 +4,15 @@ from pathlib import Path
 
 import mlflow
 import numpy as np
-import pandas as pd
+import os
 import torch
-from tokenizers import Tokenizer, models, trainers, pre_tokenizers, decoders
+from tokenizers import Tokenizer
 from torch import nn
 from torch.nn import functional as F
 from transformers import Qwen2MoeConfig, Qwen2MoeForCausalLM
 from transformers.models.qwen2_moe.modeling_qwen2_moe import load_balancing_loss_func
 
-root = Path("../uwulm/data")
 torch.manual_seed(42)
-rng = np.random.default_rng(42)
-
-
-def corpus():
-    comments = pd.read_csv(root / "raw/russian_comments_from_2ch_pikabu.csv")
-    toxic = comments.loc[comments.toxic == 1, "comment"].dropna().tolist()
-    toxic += pd.read_csv("train.tsv", sep="\t").ru_toxic_comment.dropna().tolist()
-    texts = list(dict.fromkeys(" ".join(t.split()).lower() for t in toxic if t.strip()))
-    rng.shuffle(texts)
-    print("unique toxic comments", len(texts), flush=True)
-
-    for split in ("train", "val"):
-        with open(split + ".txt", "w", encoding="utf8") as out:
-            for t in texts[:500] if split == "val" else texts[500:]:
-                print(t, file=out)
-            for name in ("wiki", "kinopoisk"):
-                with open(root / "lm_corpus" / (name + ".txt"), encoding="utf8") as f:
-                    for i, line in enumerate(f):
-                        if (i % 100 == 0) == (split == "val") and len(line.strip()) >= 300:
-                            print(line.strip(), file=out)
-
-    tokenizer = Tokenizer(models.BPE())
-    tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
-    tokenizer.decoder = decoders.ByteLevel()
-    special = ["<|" + s + "|>" for s in ("endoftext", "pad", "im_start", "im_end", "fim_prefix", "fim_middle", "fim_suffix", "doc_start", "doc_end")]
-    special += [f"<|reserved_{i}|>" for i in range(9, 32)]
-    tokenizer.train(["train.txt"], trainers.BpeTrainer(vocab_size=32768, min_frequency=5,
-                    special_tokens=special, initial_alphabet=pre_tokenizers.ByteLevel.alphabet()))
-    tokenizer.save("bpe.json")
-
-    for split in ("train", "val"):
-        with open(split + ".txt", encoding="utf8") as f, open(split + ".bin", "wb") as out:
-            for line in f:
-                np.asarray(tokenizer.encode(line).ids + [0], dtype=np.uint16).tofile(out)
 
 
 class RuSLM(nn.Module):
@@ -90,8 +55,9 @@ class RuSLM(nn.Module):
 
 
 def train():
-    if not Path("val.bin").exists():
-        corpus()
+    if not Path("READY").exists():
+        raise RuntimeError("Run prepare.py before training")
+    tokenizer = Tokenizer.from_file("bpe.json")
     data = np.memmap("train.bin", dtype=np.uint16, mode="r")
     val = np.memmap("val.bin", dtype=np.uint16, mode="r")
     model = RuSLM().cuda()
@@ -111,7 +77,21 @@ def train():
         indices = (offset + np.arange(6)[:, None] * 1024 + np.arange(1026)) % len(stream)
         return torch.as_tensor(stream[indices].astype(np.int64), device="cuda")
 
-    for step in range(100):
+    checkpoints = sorted(Path(".").glob("step-*.pt"))
+    start = 0
+    if checkpoints:
+        state = torch.load(checkpoints[-1], map_location="cpu", weights_only=True)
+        model.load_state_dict(state["model"])
+        muon.load_state_dict(state["muon"])
+        adam.load_state_dict(state["adam"])
+        scaler.load_state_dict(state["scaler"])
+        torch.cuda.set_rng_state(state["rng"])
+        start = state["step"]
+        del state
+    mlflow.log_params({"start_step": start, "total_steps": 38000, "seed": 42,
+                       "muon_lr": .002, "adam_lr": .0003, "mtp_weight": .3})
+
+    for step in range(start, 38000):
         factor = min((step + 1) / 1000, 1)
         if step >= 32300:
             factor = .05 + .475 * (1 + math.cos(math.pi * (step - 32300) / 5700))
@@ -128,19 +108,39 @@ def train():
         scaler.step(muon)
         scaler.step(adam)
         scaler.update()
-        model.eval()
-        with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
-            val_loss = model(batch(val, 0)).item()
-        model.train()
-        metrics = dict(train_loss=total, val_loss=val_loss, perplexity=math.exp(val_loss),
+        done = step + 1
+        metrics = dict(train_loss=total, muon_lr=muon.param_groups[0]["lr"],
+                       adam_lr=adam.param_groups[0]["lr"], tokens=done * 258048,
                        vram_gb=torch.cuda.max_memory_allocated() / 2**30)
-        mlflow.log_metrics(metrics, step=step+1)
-        print(step+1, metrics, flush=True)
-    torch.save(model.state_dict(), "pilot.pt")
+        if done % 500 == 0:
+            model.eval()
+            with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
+                losses = [model(batch(val, i)).item() for i in range(0, len(val)-6146, 6144)]
+                metrics["val_loss"] = float(np.mean(losses))
+                metrics["perplexity"] = math.exp(metrics["val_loss"])
+                samples = []
+                for prompt in ["В глубине сибирской тайги", "Александр Сергеевич Пушкин", "Я прочитал этот комментарий и"]:
+                    ids = torch.tensor([tokenizer.encode(prompt).ids], device="cuda")
+                    generated = model.lm.generate(ids, attention_mask=torch.ones_like(ids),
+                                                  max_new_tokens=128, do_sample=True, top_p=.9,
+                                                  temperature=.8, eos_token_id=0, pad_token_id=1)
+                    samples.append(tokenizer.decode(generated[0].tolist()))
+                mlflow.log_text("\n\n".join(samples), f"samples/{done}.txt")
+            model.train()
+
+        mlflow.log_metrics(metrics, step=done)
+        print(done, metrics, flush=True)
+        if done % 100 == 0:
+            path = Path(f"step-{done:05d}.pt")
+            torch.save(dict(model=model.state_dict(), muon=muon.state_dict(), adam=adam.state_dict(),
+                            scaler=scaler.state_dict(), step=done, rng=torch.cuda.get_rng_state()), "pending.pt")
+            os.replace("pending.pt", path)
+            for stale in sorted(Path(".").glob("step-*.pt"))[:-3]:
+                stale.unlink()
 
 
 if __name__ == "__main__":
-    mlflow.set_experiment("uwulm-ruslm-pilot")
-    with mlflow.start_run(run_name="variant-c-toxic"):
+    mlflow.set_experiment("uwulm-ruslm-full")
+    with mlflow.start_run(run_name="variant-c-toxic-single-gpu"):
         train()
 
