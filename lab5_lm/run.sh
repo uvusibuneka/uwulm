@@ -9,8 +9,13 @@ while [ ! -f READY ]; do
     fi
     sleep 60
 done
-while kill -0 2202508 2>/dev/null || [ "$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits)" -lt 15000 ]; do
+while true; do
+    gpu=$(nvidia-smi --query-gpu=index,memory.free,utilization.gpu --format=csv,noheader,nounits |
+        awk -F, '$2 >= 15360 && $3 <= 10 && $2 > best {best=$2; gpu=$1} END {if (best) print gpu}')
+    if [ -n "$gpu" ]; then
+        export CUDA_VISIBLE_DEVICES="$gpu"
+        echo "Selected GPU $gpu"
+        exec python ~/workspace/uwulm_mlflow_exec.py python -u train.py
+    fi
     sleep 60
 done
-export CUDA_VISIBLE_DEVICES=0
-exec python ~/workspace/uwulm_mlflow_exec.py python -u train.py

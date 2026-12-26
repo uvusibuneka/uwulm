@@ -1,4 +1,6 @@
 import hashlib
+from concurrent.futures import ProcessPoolExecutor
+from itertools import islice
 import json
 import re
 import subprocess
@@ -17,7 +19,7 @@ sources = {
 }
 
 
-def documents(name):
+def documents(name, shards=None):
     if name == "tech":
         with zipfile.ZipFile("habr.zip") as archive, archive.open("habr.jsonl") as stream:
             for line in stream:
@@ -27,8 +29,8 @@ def documents(name):
         return
 
     repo, pattern, count = sources[name]
-    for i in range(count):
-        file = Path(f"{name}.parquet")
+    for i in range(count) if shards is None else shards:
+        file = Path(f"{name}-{i}.parquet" if shards is not None else f"{name}.parquet")
         if not (i == 0 and file.exists()):
             url = f"https://huggingface.co/datasets/{repo}/resolve/main/{pattern.format(i)}"
             subprocess.run(["curl", "-fsSL", "--retry", "4", url, "-o", str(file)], check=True)
@@ -42,13 +44,17 @@ def documents(name):
         file.unlink()
 
 
-def collect(name, weight):
-    path = Path(name + ".txt")
+def wiki_shard(i):
+    collect("wiki", 30, i)
+
+
+def collect(name, weight, shard=None):
+    path = Path(name + ".txt" if shard is None else f"wiki-{shard}.txt")
     if path.exists() and path.stat().st_size:
         return
     seen = set()
-    with open(name + ".part", "wb") as out:
-        for text in documents(name):
+    with path.with_suffix(".part").open("wb") as out:
+        for text in documents(name, None if shard is None else [shard]):
             line = " ".join((text or "").split())
             if len(line) < 300 or len(re.findall("[а-яА-ЯёЁ]", line)) < .72 * len(line):
                 continue
@@ -63,7 +69,7 @@ def collect(name, weight):
             if out.tell() >= 700_000_000 * weight:
                 break
         print(name, len(seen), out.tell(), flush=True)
-    Path(name + ".part").rename(path)
+    path.with_suffix(".part").rename(path)
 
 
 def lines(name, validation):
@@ -74,8 +80,22 @@ def lines(name, validation):
 
 
 def prepare():
-    for name in ("tech", "books", "web", "wiki"):
-        collect(name, weights[name])
+    with ProcessPoolExecutor(5) as pool:
+        tasks = [pool.submit(wiki_shard, i) for i in range(21)]
+        while not Path("web.txt").exists():
+            import time
+            time.sleep(10)
+        for task in tasks:
+            task.result()
+    with open("wiki.txt", "wb") as out:
+        for i in range(21):
+            with open(f"wiki-{i}.txt", "rb") as f:
+                for line in f:
+                    out.write(line)
+                    if out.tell() >= 21_000_000_000:
+                        break
+            if out.tell() >= 21_000_000_000:
+                break
 
     with open("sample.txt", "wb") as out:
         for name, weight in weights.items():
@@ -104,9 +124,11 @@ def prepare():
         for name, weight in weights.items():
             size = 0
             with open(name + ".bin", "wb") as out:
-                for line in lines(name, split == "val"):
-                    ids = tokenizer.encode(line).ids + [0]
-                    np.asarray(ids, dtype=np.uint16).tofile(out)
+                stream = lines(name, split == "val")
+                while batch := list(islice(stream, 128)):
+                    encoded = tokenizer.encode_batch(batch)
+                    ids = np.fromiter((i for doc in encoded for i in doc.ids + [0]), dtype=np.uint16)
+                    ids.tofile(out)
                     size += len(ids)
                     if size >= target * weight // 100:
                         break
