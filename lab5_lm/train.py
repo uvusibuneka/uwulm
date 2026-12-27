@@ -55,6 +55,9 @@ class RuSLM(nn.Module):
 
 
 def train():
+    micro = int(os.environ.get("MICRO_BATCH", 7))
+    accumulation = 252 // micro
+    assert micro * accumulation == 252
     if not Path("READY").exists():
         raise RuntimeError("Run prepare.py before training")
     tokenizer = Tokenizer.from_file("bpe.json")
@@ -68,13 +71,13 @@ def train():
     muon = torch.optim.Muon(matrices, lr=.002, momentum=.95, weight_decay=.01)
     adam = torch.optim.AdamW(rest, lr=.0003, betas=(.9, .95), weight_decay=.1)
     scaler = torch.amp.GradScaler("cuda")
-    mlflow.log_params(dict(train_tokens=len(data), val_tokens=len(val), micro_batch=6,
-                           accumulation=42, context=1024, parameters=sum(p.numel() for p in model.parameters())))
+    mlflow.log_params(dict(train_tokens=len(data), val_tokens=len(val), micro_batch=micro,
+                           accumulation=accumulation, context=1024, parameters=sum(p.numel() for p in model.parameters())))
     mlflow.log_artifact("config.json")
     mlflow.log_artifact("bpe.json")
 
-    def batch(stream, offset):
-        indices = (offset + np.arange(6)[:, None] * 1024 + np.arange(1026)) % len(stream)
+    def batch(stream, offset, count=6):
+        indices = (offset + np.arange(count)[:, None] * 1024 + np.arange(1026)) % len(stream)
         return torch.as_tensor(stream[indices].astype(np.int64), device="cuda")
 
     checkpoints = sorted(Path(".").glob("step-*.pt"))
@@ -100,11 +103,13 @@ def train():
             opt.param_groups[0]["lr"] = lr * factor
 
         total = 0.
-        for i in range(42):
+        for i in range(accumulation):
             with torch.autocast("cuda", dtype=torch.float16):
-                loss = model(batch(data, (step * 42 + i) * 6144)) / 42
+                loss = model(batch(data, step * 258048 + i * micro * 1024, micro)) / accumulation
             scaler.scale(loss).backward()
             total += loss.item()
+        if micro > 6 and torch.cuda.mem_get_info()[0] < 4 * 2**30:
+            raise SystemExit(75)
         scaler.step(muon)
         scaler.step(adam)
         scaler.update()
@@ -130,7 +135,7 @@ def train():
 
         mlflow.log_metrics(metrics, step=done)
         print(done, metrics, flush=True)
-        if done % 100 == 0:
+        if done % 100 == 0 or done == start + 1:
             path = Path(f"step-{done:05d}.pt")
             torch.save(dict(model=model.state_dict(), muon=muon.state_dict(), adam=adam.state_dict(),
                             scaler=scaler.state_dict(), step=done, rng=torch.cuda.get_rng_state()), "pending.pt")
@@ -141,6 +146,6 @@ def train():
 
 if __name__ == "__main__":
     mlflow.set_experiment("uwulm-ruslm-full")
-    with mlflow.start_run(run_name="variant-c-toxic-single-gpu"):
+    with mlflow.start_run(run_name="variant-c-toxic-resume"):
         train()
 
