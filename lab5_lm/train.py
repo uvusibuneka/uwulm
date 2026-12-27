@@ -91,7 +91,7 @@ def train():
         torch.cuda.set_rng_state(state["rng"])
         start = state["step"]
         del state
-    mlflow.log_params({"start_step": start, "total_steps": 38000, "seed": 42,
+    mlflow.log_params({"grad_clip": 1.0, "start_step": start, "total_steps": 38000, "seed": 42,
                        "muon_lr": .002, "adam_lr": .0003, "mtp_weight": .3})
 
     for step in range(start, 38000):
@@ -110,11 +110,15 @@ def train():
             total += loss.item()
         if micro > 6 and torch.cuda.mem_get_info()[0] < 4 * 2**30:
             raise SystemExit(75)
+        scaler.unscale_(muon)
+        scaler.unscale_(adam)
+        grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+
         scaler.step(muon)
         scaler.step(adam)
         scaler.update()
         done = step + 1
-        metrics = dict(train_loss=total, muon_lr=muon.param_groups[0]["lr"],
+        metrics = dict(grad_norm_before_clip=float(grad_norm), train_loss=total, muon_lr=muon.param_groups[0]["lr"],
                        adam_lr=adam.param_groups[0]["lr"], tokens=done * 258048,
                        vram_gb=torch.cuda.max_memory_allocated() / 2**30)
         if done % 500 == 0:
@@ -146,6 +150,6 @@ def train():
 
 if __name__ == "__main__":
     mlflow.set_experiment("uwulm-ruslm-full")
-    with mlflow.start_run(run_name="variant-c-toxic-resume"):
+    with mlflow.start_run(run_name="variant-c-toxic-clip"):
         train()
 
